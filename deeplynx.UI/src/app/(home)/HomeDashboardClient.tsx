@@ -31,6 +31,7 @@ export default function HomeDashboardClient({ initialProjects }: Props) {
   const router = useRouter();
 
   const isAuthDisabled =
+    (process.env.NODE_ENV === "development" || process.env.NODE_ENV === "test") &&
     process.env.NEXT_PUBLIC_DISABLE_FRONTEND_AUTHENTICATION === "true";
 
   const { data: session } = useSafeSession();

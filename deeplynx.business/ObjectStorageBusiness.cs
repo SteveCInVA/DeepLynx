@@ -156,8 +156,12 @@ public class ObjectStorageBusiness : IObjectStorageBusiness
         }
         else if (hasAzure)
         {
-            if (string.IsNullOrWhiteSpace(dto.Config.AzureObjectConfig.AzureConnectionString))
-                throw new ArgumentException("Azure connection string is empty");
+            AzureBlobClientFactory.EnsureEnabled(dto.Config.AzureObjectConfig!);
+            AzureBlobClientFactory.ValidateConfiguration(dto.Config.AzureObjectConfig!,
+                Environment.GetEnvironmentVariable(AzureBlobClientFactory.EndpointEnvironmentVariable));
+            if (dto.Config.AzureObjectConfig!.ExistingContainer &&
+                AzureBlobClientFactory.IsWorkloadIdentity(dto.Config.AzureObjectConfig))
+                throw new NotSupportedException("Attaching existing containers using workload identity is not supported.");
 
             if (string.IsNullOrWhiteSpace(dto.Config.AzureObjectConfig.AzureContainerName))
             {
@@ -178,6 +182,11 @@ public class ObjectStorageBusiness : IObjectStorageBusiness
                 throw new ArgumentException("AWS connection string cannot be empty");
             type = "aws_s3";
         }
+
+        if (hasAzure && createContainer && !dto.Config.AzureObjectConfig!.ExistingContainer &&
+            (projectId == null || AzureBlobClientFactory.IsWorkloadIdentity(dto.Config.AzureObjectConfig)))
+            dto.Config.AzureObjectConfig.AzureContainerName =
+                ContainerName.UniqueContainerNameFromString(dto.Config.AzureObjectConfig.AzureContainerName!);
 
         using var transaction = await _context.Database.BeginTransactionAsync();
 
@@ -200,23 +209,12 @@ public class ObjectStorageBusiness : IObjectStorageBusiness
 
             if (hasAzure && createContainer && !dto.Config.AzureObjectConfig.ExistingContainer)
             {
-                string containerName;
-                if (projectId == null)
-                {
-                    containerName = ContainerName.UniqueContainerNameFromString(dto.Config.AzureObjectConfig?.AzureContainerName ?? "container");
-                }
-                else
-                {
-                    containerName = dto.Config.AzureObjectConfig?.AzureContainerName ?? ContainerName.UniqueContainerNameFromString("container");
-                }
-
-                dto.Config.AzureObjectConfig?.AzureContainerName = containerName;
-
                 await _fileAzureBusiness.CreateContainer(
                     organizationId: organizationId,
-                    containerName: containerName,
+                    containerName: dto.Config.AzureObjectConfig!.AzureContainerName!,
                     connectionString: dto.Config.AzureObjectConfig?.AzureConnectionString,
-                    existingContainer: dto.Config.AzureObjectConfig.ExistingContainer);
+                    existingContainer: dto.Config.AzureObjectConfig.ExistingContainer,
+                    azureConfig: dto.Config.AzureObjectConfig);
             }
 
             if (dto.Default)
@@ -272,8 +270,15 @@ public class ObjectStorageBusiness : IObjectStorageBusiness
         }
         catch
         {
-            await transaction.RollbackAsync();
-            throw new Exception("Unable to create object storage");
+            try
+            {
+                await transaction.RollbackAsync();
+            }
+            catch
+            {
+                _logger?.LogError("Failed to roll back object storage creation.");
+            }
+            throw;
         }
     }
 
@@ -737,6 +742,17 @@ public class ObjectStorageBusiness : IObjectStorageBusiness
         };
     }
 
+    public async Task EnsureAzureStorageEnabled(long organizationId, long objectStorageId)
+    {
+        var encryptedConfig = await _context.ObjectStorages
+            .Where(os => os.Id == objectStorageId && os.OrganizationId == organizationId &&
+                         os.ProjectId == null && os.Type == "azure_object")
+            .Select(os => os.ConfigEncrypted)
+            .FirstOrDefaultAsync();
+        if (encryptedConfig != null)
+            DeserializeAndDecryptConfig(encryptedConfig);
+    }
+
     /// <summary>
     ///     For internal use only (don't hook an API up to this)- returns a single decrypted object storage config
     /// </summary>
@@ -823,7 +839,10 @@ public class ObjectStorageBusiness : IObjectStorageBusiness
 
     private ObjectStorageConfigDto DeserializeAndDecryptConfig(string encryptedConfig)
     {
-        return _encryptionHelper.DeserializeAndDecrypt<ObjectStorageConfigDto>(encryptedConfig);
+        var config = _encryptionHelper.DeserializeAndDecrypt<ObjectStorageConfigDto>(encryptedConfig);
+        if (config.AzureObjectConfig is not null)
+            AzureBlobClientFactory.EnsureEnabled(config.AzureObjectConfig);
+        return config;
     }
 
 

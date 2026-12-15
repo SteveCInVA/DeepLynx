@@ -13,14 +13,14 @@ COPY deeplynx.helpers ./deeplynx.helpers
 COPY deeplynx.interfaces ./deeplynx.interfaces
 COPY deeplynx.models ./deeplynx.models
 COPY deeplynx.tests ./deeplynx.tests
-RUN dotnet restore deeplynx.sln
+RUN dotnet restore deeplynx.sln --source https://packagefeedproxy.microsoft.io/nuget/v3/index.json
 
 # Build the backend
-RUN dotnet build deeplynx.sln -c Release -o /app/build
+RUN dotnet build deeplynx.sln -c Release -o /app/build --no-restore
 
 # Publish the backend
 FROM backend-build AS publish
-RUN dotnet publish deeplynx.sln -c Release -o /app/publish /p:UseAppHost=false
+RUN dotnet publish deeplynx.sln -c Release -o /app/publish /p:UseAppHost=false --no-restore
 
 # Stage 2: Create the final image
 FROM mcr.microsoft.com/dotnet/aspnet:10.0.11 AS final

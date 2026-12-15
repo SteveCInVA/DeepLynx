@@ -531,6 +531,68 @@ public class ProjectBusinessTests : IntegrationTestBase
 
     #region CreateProject Tests
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task CreateProject_PropagatesContainerConfigWithoutCreatingTwice(bool workload)
+    {
+        var oldEndpoint = Environment.GetEnvironmentVariable(AzureBlobClientFactory.EndpointEnvironmentVariable);
+        Environment.SetEnvironmentVariable(AzureBlobClientFactory.EndpointEnvironmentVariable,
+            "https://account.blob.core.windows.net");
+        try
+        {
+            var organization = await Context.Organizations.SingleAsync(o => o.Id == oid);
+            organization.CreateContainerPerProject = true;
+            await Context.SaveChangesAsync();
+
+            var fileBusiness = new Mock<IFileBusiness>();
+            string? createdContainer = null;
+            fileBusiness
+                .Setup(x => x.CreateContainer(oid, It.IsAny<string>(), null, true, false, null))
+                .Returns((long _, string name, string? _, bool _, bool _, AzureObjectConfigDto? _) =>
+                {
+                    createdContainer = name;
+                    return Task.FromResult(new CreateObjectStorageRequestDto
+                    {
+                        Name = "project storage",
+                        Default = true,
+                        Config = new ObjectStorageConfigDto
+                        {
+                            AzureObjectConfig = new AzureObjectConfigDto
+                            {
+                                AzureContainerName = name,
+                                AuthenticationMode = workload ? AzureBlobClientFactory.WorkloadIdentity : null,
+                                AzureConnectionString = workload ? null : "UseDevelopmentStorage=true"
+                            }
+                        }
+                    });
+                });
+            var storageBusiness = new ObjectStorageBusiness(Context, _encryptionHelper, fileBusiness.Object);
+            var projectBusiness = new ProjectBusiness(Context, _mockLogger.Object, _classBusiness, _roleBusiness,
+                _dataSourceBusiness, storageBusiness, _eventBusiness, _organizationBusiness.Object,
+                _notificationBusiness, fileBusiness.Object, _fileBusinessFactory.Object);
+
+            var result = await projectBusiness.CreateProject(uid, oid,
+                new CreateProjectRequestDto { Name = $"project-{Guid.NewGuid():N}" });
+            Assert.NotNull(result.AssociatedObjectStorage);
+            var project = await Context.Projects.AsNoTracking().SingleAsync(p => p.Id == result.Id);
+            var stored = await Context.ObjectStorages.AsNoTracking()
+                .SingleAsync(s => s.Id == project.DefaultObjectStorageId);
+            var config = _encryptionHelper.DeserializeAndDecrypt<ObjectStorageConfigDto>(stored.ConfigEncrypted);
+
+            Assert.Equal(createdContainer, config.AzureObjectConfig!.AzureContainerName);
+            Assert.Equal(workload ? AzureBlobClientFactory.WorkloadIdentity : null, config.AzureObjectConfig.AuthenticationMode);
+            Assert.Equal(workload ? null : "UseDevelopmentStorage=true", config.AzureObjectConfig.AzureConnectionString);
+            Assert.Equal(result.AssociatedObjectStorage.Id, stored.Id);
+            fileBusiness.Verify(x => x.CreateContainer(oid, It.IsAny<string>(), null, true, false, null), Times.Once);
+            fileBusiness.VerifyNoOtherCalls();
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(AzureBlobClientFactory.EndpointEnvironmentVariable, oldEndpoint);
+        }
+    }
+
     [Fact]
     public async Task CreateProject_Success_ReturnsCorrectFields()
     {

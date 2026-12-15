@@ -1,4 +1,5 @@
 using DotNetEnv;
+using Npgsql;
 using Serilog;
 
 /// <summary>
@@ -23,6 +24,7 @@ public static class ConnectionStringsProvider
         var postgresServer = Environment.GetEnvironmentVariable("POSTGRES_DB_HOST");
         var postgresPort = Environment.GetEnvironmentVariable("POSTGRES_PORT");
         var postgresDatabaseName = Environment.GetEnvironmentVariable("POSTGRES_DB_NAME");
+        var postgresSslMode = Environment.GetEnvironmentVariable("POSTGRES_SSL_MODE");
 
         if (!string.IsNullOrEmpty(postgresUser) &&
             !string.IsNullOrEmpty(postgresPassword) &&
@@ -31,7 +33,25 @@ public static class ConnectionStringsProvider
             !string.IsNullOrEmpty(postgresDatabaseName))
         {
             Log.Information("Using .env postgres connection credentials.");
-            return $"User ID={postgresUser};Password={postgresPassword};Database={postgresDatabaseName};Server={postgresServer};Port={postgresPort};";
+            var builder = new NpgsqlConnectionStringBuilder
+            {
+                Username = postgresUser,
+                Password = postgresPassword,
+                Database = postgresDatabaseName,
+                Host = postgresServer,
+                Port = int.Parse(postgresPort)
+            };
+
+            if (!string.IsNullOrEmpty(postgresSslMode))
+            {
+                if (!Enum.TryParse<SslMode>(postgresSslMode, true, out var sslMode) ||
+                    !Enum.IsDefined(sslMode))
+                    throw new InvalidOperationException($"Invalid POSTGRES_SSL_MODE: {postgresSslMode}");
+
+                builder.SslMode = sslMode;
+            }
+
+            return builder.ConnectionString;
         }
         else if (!string.IsNullOrEmpty(defaultConnectionString))
         {

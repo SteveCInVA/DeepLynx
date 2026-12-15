@@ -401,8 +401,7 @@ public class OlapBusiness : IOlapBusiness
             var containerName = objectStorage.Config.AzureObjectConfig?.AzureContainerName
                                 ?? throw new ArgumentException("Azure container name is required.");
 
-            var containerClient = new BlobServiceClient(objectStorage.Config.AzureObjectConfig!.AzureConnectionString)
-                .GetBlobContainerClient(containerName);
+            var containerClient = AzureBlobClientFactory.CreateContainerClient(objectStorage.Config.AzureObjectConfig!);
 
             partNumbers = containerClient
                 .GetBlobs(prefix: record.Uri)
@@ -447,6 +446,9 @@ public class OlapBusiness : IOlapBusiness
         ObjectStorageConfigDto objectStorageConfig,
         string fileUri)
     {
+        if (objectStorageType == "azure_object" && objectStorageConfig.AzureObjectConfig is not null)
+            AzureBlobClientFactory.EnsureEnabled(objectStorageConfig.AzureObjectConfig);
+
         try
         {
             var isParquet = fileUri.EndsWith(".parquet", StringComparison.OrdinalIgnoreCase);
@@ -463,8 +465,7 @@ public class OlapBusiness : IOlapBusiness
                         return null;
 
                     var containerClient =
-                        new BlobServiceClient(objectStorageConfig.AzureObjectConfig!.AzureConnectionString)
-                            .GetBlobContainerClient(containerName);
+                        AzureBlobClientFactory.CreateContainerClient(objectStorageConfig.AzureObjectConfig!);
 
                     parquetStream = await containerClient
                         .GetBlobClient(fileUri)
@@ -720,8 +721,7 @@ public class OlapBusiness : IOlapBusiness
         var containerName = objectStorageConfig.AzureObjectConfig?.AzureContainerName
                             ?? throw new ArgumentException("Azure container name is required.");
 
-        var containerClient = new BlobServiceClient(objectStorageConfig.AzureObjectConfig!.AzureConnectionString)
-            .GetBlobContainerClient(containerName);
+        var containerClient = AzureBlobClientFactory.CreateContainerClient(objectStorageConfig.AzureObjectConfig!);
 
         var isFirstAppend = record.Uri.EndsWith(fileExtension, StringComparison.OrdinalIgnoreCase);
 
@@ -1075,6 +1075,12 @@ public class OlapBusiness : IOlapBusiness
         if (objectStorageConfig.AzureObjectConfig == null)
             throw new ArgumentException("Azure object config is required");
 
+        if (AzureBlobClientFactory.IsWorkloadIdentity(objectStorageConfig.AzureObjectConfig))
+            throw new NotSupportedException("DuckDB Azure queries do not yet support workload identity.");
+
+        AzureBlobClientFactory.ValidateConfiguration(objectStorageConfig.AzureObjectConfig,
+            Environment.GetEnvironmentVariable(AzureBlobClientFactory.EndpointEnvironmentVariable));
+
         // Create in-memory connection
         var connectionString = "Data Source=:memory:";
         var connection = new DuckDBConnection(connectionString);
@@ -1101,7 +1107,7 @@ public class OlapBusiness : IOlapBusiness
             var secretName = $"azure_secret_{Guid.NewGuid():N}";
 
             // Escape single quotes in connection string to prevent SQL injection
-            var escapedConnectionString = objectStorageConfig.AzureObjectConfig.AzureConnectionString
+            var escapedConnectionString = objectStorageConfig.AzureObjectConfig.AzureConnectionString!
                 .Replace("'", "''");
 
             await using (var cmd = connection.CreateCommand())

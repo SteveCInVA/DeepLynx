@@ -35,6 +35,8 @@ public interface IObjectStorageBusiness
 
     Task<ObjectStorageDecryptedDto> GetDecryptedObjectStorage(long objectStorageId);
 
+    Task EnsureAzureStorageEnabled(long organizationId, long objectStorageId);
+
     Task<List<ObjectStorageDecryptedDto>> GetDecryptedObjectStorages(
         long? organizationId,
         long? projectId,

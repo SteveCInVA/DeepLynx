@@ -54,9 +54,7 @@ public class FileAzureBusiness : IFileBusiness
         if (objectStorageConfig.AzureObjectConfig == null)
             throw new ArgumentException("Azure configuration object is null");
 
-        var container = new BlobContainerClient(
-            objectStorageConfig.AzureObjectConfig.AzureConnectionString,
-            objectStorageConfig.AzureObjectConfig.AzureContainerName);
+        var container = AzureBlobClientFactory.CreateContainerClient(objectStorageConfig.AzureObjectConfig);
         var blob = container.GetBlobClient(fileUri);
         var download = await blob.DownloadStreamingAsync(cancellationToken: cancellationToken);
 
@@ -87,9 +85,6 @@ public class FileAzureBusiness : IFileBusiness
 
         var azureConfig = objectStorageConfig.AzureObjectConfig;
 
-        if (string.IsNullOrWhiteSpace(azureConfig.AzureConnectionString))
-            throw new ArgumentException("Azure connection string is null or empty");
-
         if (string.IsNullOrWhiteSpace(azureConfig.AzureContainerName))
             throw new ArgumentException("Azure container name is null or empty");
 
@@ -104,7 +99,7 @@ public class FileAzureBusiness : IFileBusiness
 
 
 
-        var containerClient = new BlobContainerClient(azureConfig.AzureConnectionString, azureConfig.AzureContainerName);
+        var containerClient = AzureBlobClientFactory.CreateContainerClient(azureConfig);
         // TODO(DL-2856): fix SAS fallback download URL by removing blob "exists" checks
         await containerClient.CreateIfNotExistsAsync();
 
@@ -141,7 +136,7 @@ public class FileAzureBusiness : IFileBusiness
             throw new ArgumentException("Azure configuration object is null");
         }
 
-        var container = new BlobContainerClient(objectStorageConfig.AzureObjectConfig.AzureConnectionString, objectStorageConfig.AzureObjectConfig.AzureContainerName);
+        var container = AzureBlobClientFactory.CreateContainerClient(objectStorageConfig.AzureObjectConfig);
         if (!await container.ExistsAsync())
         {
             throw new InvalidOperationException("Azure Object Storage container does not exist");
@@ -190,19 +185,22 @@ public class FileAzureBusiness : IFileBusiness
         string containerName,
         string? connectionString,
         bool isDefault = false,
-        bool existingContainer = false)
+        bool existingContainer = false,
+        AzureObjectConfigDto? azureConfig = null)
     {
         const int maxContainerNameLength = 63;
 
         if (containerName.Length > maxContainerNameLength || containerName.Length < 3)
             throw new Exception("Generated container name does not comply with Azure Blob storage naming rules.");
 
-        BlobServiceClient blobServiceClient;
-        string effectiveConnectionString;
-
-        if (!string.IsNullOrWhiteSpace(connectionString))
+        AzureObjectConfigDto effectiveConfig;
+        if (azureConfig != null)
         {
-            effectiveConnectionString = connectionString;
+            effectiveConfig = azureConfig;
+        }
+        else if (!string.IsNullOrWhiteSpace(connectionString))
+        {
+            effectiveConfig = new AzureObjectConfigDto { AzureConnectionString = connectionString };
         }
         else
         {
@@ -218,20 +216,23 @@ public class FileAzureBusiness : IFileBusiness
                 .Where(os => os.Id == organization.DefaultObjectStorageId && os.OrganizationId == organizationId && os.ProjectId == null && os.Type == "azure_object")
                 .FirstOrDefaultAsync() ?? throw new KeyNotFoundException("No default Azure object storage found for the organization.");
 
-            var azureConfig = DeserializeAndDecryptConfig(defaultObjectStorage.ConfigEncrypted);
-
-            if (azureConfig == null || string.IsNullOrWhiteSpace(azureConfig.AzureObjectConfig?.AzureConnectionString))
-                throw new Exception("Invalid or missing Azure configuration in the default object storage.");
-
-            effectiveConnectionString = azureConfig.AzureObjectConfig.AzureConnectionString;
+            var storedConfig = DeserializeAndDecryptConfig(defaultObjectStorage.ConfigEncrypted);
+            effectiveConfig = storedConfig?.AzureObjectConfig
+                ?? throw new InvalidOperationException("Invalid or missing Azure configuration in the default object storage.");
         }
 
+        AzureBlobClientFactory.EnsureEnabled(effectiveConfig);
+        AzureBlobClientFactory.ValidateConfiguration(effectiveConfig,
+            Environment.GetEnvironmentVariable(AzureBlobClientFactory.EndpointEnvironmentVariable));
+        if (existingContainer && AzureBlobClientFactory.IsWorkloadIdentity(effectiveConfig))
+            throw new NotSupportedException("Attaching existing containers using workload identity is not supported.");
         if (!existingContainer)
         {
-            blobServiceClient = new BlobServiceClient(effectiveConnectionString);
-            var containerClient = blobServiceClient.GetBlobContainerClient(containerName);
-
-            await containerClient.CreateIfNotExistsAsync();
+            var containerClient = AzureBlobClientFactory.CreateServiceClient(effectiveConfig).GetBlobContainerClient(containerName);
+            if (AzureBlobClientFactory.IsWorkloadIdentity(effectiveConfig))
+                await containerClient.CreateAsync();
+            else
+                await containerClient.CreateIfNotExistsAsync();
         }
 
         var objectStorageName = ContainerName.UniqueContainerNameFromString(containerName);
@@ -243,7 +244,8 @@ public class FileAzureBusiness : IFileBusiness
             {
                 AzureObjectConfig = new AzureObjectConfigDto
                 {
-                    AzureConnectionString = effectiveConnectionString,
+                    AzureConnectionString = effectiveConfig.AzureConnectionString,
+                    AuthenticationMode = effectiveConfig.AuthenticationMode,
                     AzureContainerName = containerName,
                 }
             },
@@ -273,9 +275,7 @@ public class FileAzureBusiness : IFileBusiness
             throw new ArgumentException("Azure connection string is null");
         }
 
-        var container = new BlobContainerClient(
-            objectStorageConfig.AzureObjectConfig.AzureConnectionString,
-            objectStorageConfig.AzureObjectConfig.AzureContainerName);
+        var container = AzureBlobClientFactory.CreateContainerClient(objectStorageConfig.AzureObjectConfig);
 
         // TODO(DL-2856): fix SAS fallback download URL by removing container "exists" checks
         if (!await container.ExistsAsync())
@@ -334,9 +334,7 @@ public class FileAzureBusiness : IFileBusiness
         if (objectStorageConfig.AzureObjectConfig == null)
             throw new ArgumentException("Azure configuration is null");
 
-        var container = new BlobContainerClient(
-            objectStorageConfig.AzureObjectConfig.AzureConnectionString,
-            objectStorageConfig.AzureObjectConfig.AzureContainerName);
+        var container = AzureBlobClientFactory.CreateContainerClient(objectStorageConfig.AzureObjectConfig);
 
         if (!await container.ExistsAsync(cancellationToken))
             throw new InvalidOperationException("Azure Object Storage container does not exist");
@@ -483,7 +481,7 @@ public class FileAzureBusiness : IFileBusiness
         }
 
         // Get a reference to the container
-        var container = new BlobContainerClient(objectStorageConfig.AzureObjectConfig.AzureConnectionString, objectStorageConfig.AzureObjectConfig.AzureContainerName);
+        var container = AzureBlobClientFactory.CreateContainerClient(objectStorageConfig.AzureObjectConfig);
 
         if (!await container.ExistsAsync())
         {
@@ -526,12 +524,13 @@ public class FileAzureBusiness : IFileBusiness
             throw new ArgumentException("Azure configuration is null");
         }
 
+        if (AzureBlobClientFactory.IsWorkloadIdentity(objectStorageConfig.AzureObjectConfig))
+            throw new NotSupportedException("Direct Blob upload URLs are not supported with workload identity.");
+
         var blobName = $"organization_{organizationId}/project_{projectId}/datasource_{datasourceId}/{guid}_{fileName}";
 
         // Create BlobContainerClient with connection string
-        var containerClient = new BlobContainerClient(
-            objectStorageConfig.AzureObjectConfig.AzureConnectionString,
-            objectStorageConfig.AzureObjectConfig.AzureContainerName);
+        var containerClient = AzureBlobClientFactory.CreateContainerClient(objectStorageConfig.AzureObjectConfig);
 
         // Ensure container exists
         await containerClient.CreateIfNotExistsAsync();
@@ -592,10 +591,11 @@ public class FileAzureBusiness : IFileBusiness
             throw new ArgumentException("Azure configuration is null");
         }
 
+        if (AzureBlobClientFactory.IsWorkloadIdentity(objectStorageConfig.AzureObjectConfig))
+            throw new NotSupportedException("Direct Blob download URLs are not supported with workload identity.");
+
         // Create BlobContainerClient with connection string
-        var containerClient = new BlobContainerClient(
-            objectStorageConfig.AzureObjectConfig.AzureConnectionString,
-            objectStorageConfig.AzureObjectConfig.AzureContainerName);
+        var containerClient = AzureBlobClientFactory.CreateContainerClient(objectStorageConfig.AzureObjectConfig);
 
         if (!containerClient.CanGenerateSasUri)
         {
@@ -659,9 +659,7 @@ public class FileAzureBusiness : IFileBusiness
         var uploadId = Guid.NewGuid();
 
         // Verify container exists
-        var container = new BlobContainerClient(
-            objectStorageConfig.AzureObjectConfig.AzureConnectionString,
-            objectStorageConfig.AzureObjectConfig.AzureContainerName);
+        var container = AzureBlobClientFactory.CreateContainerClient(objectStorageConfig.AzureObjectConfig);
 
         await container.CreateIfNotExistsAsync();
 
@@ -688,9 +686,7 @@ public class FileAzureBusiness : IFileBusiness
         // We stage blocks to this blob without committing yet
         var blobName = $"organization_{organizationId}/project_{projectId}/datasource_{datasourceId}/uploads/{uploadId}";
 
-        var container = new BlobContainerClient(
-            objectStorageConfig.AzureObjectConfig.AzureConnectionString,
-            objectStorageConfig.AzureObjectConfig.AzureContainerName);
+        var container = AzureBlobClientFactory.CreateContainerClient(objectStorageConfig.AzureObjectConfig);
 
         if (!await container.ExistsAsync())
         {
@@ -728,9 +724,7 @@ public class FileAzureBusiness : IFileBusiness
             throw new ArgumentException("Azure configuration is null");
         }
 
-        var container = new BlobContainerClient(
-            objectStorageConfig.AzureObjectConfig.AzureConnectionString,
-            objectStorageConfig.AzureObjectConfig.AzureContainerName);
+        var container = AzureBlobClientFactory.CreateContainerClient(objectStorageConfig.AzureObjectConfig);
 
         if (!await container.ExistsAsync())
         {
@@ -800,9 +794,7 @@ public class FileAzureBusiness : IFileBusiness
             throw new ArgumentException("Azure configuration is null");
         }
 
-        var container = new BlobContainerClient(
-            objectStorageConfig.AzureObjectConfig.AzureConnectionString,
-            objectStorageConfig.AzureObjectConfig.AzureContainerName);
+        var container = AzureBlobClientFactory.CreateContainerClient(objectStorageConfig.AzureObjectConfig);
 
         if (!await container.ExistsAsync())
         {
@@ -830,9 +822,7 @@ public class FileAzureBusiness : IFileBusiness
 
         long totalSize = 0;
 
-        var container = new BlobContainerClient(
-            objectStorageConfig.AzureObjectConfig.AzureConnectionString,
-            objectStorageConfig.AzureObjectConfig.AzureContainerName);
+        var container = AzureBlobClientFactory.CreateContainerClient(objectStorageConfig.AzureObjectConfig);
 
         if (!await container.ExistsAsync())
             return 0;
@@ -882,12 +872,11 @@ public class FileAzureBusiness : IFileBusiness
         if (string.IsNullOrWhiteSpace(fileUri))
             throw new ArgumentException("File URI is not specified.");
 
+        AzureBlobClientFactory.EnsureEnabled(objectStorageConfig.AzureObjectConfig);
         try
         {
             // Create BlobContainerClient with connection string
-            var containerClient = new BlobContainerClient(
-                objectStorageConfig.AzureObjectConfig.AzureConnectionString,
-                objectStorageConfig.AzureObjectConfig.AzureContainerName);
+            var containerClient = AzureBlobClientFactory.CreateContainerClient(objectStorageConfig.AzureObjectConfig);
 
             // Get blob client reference
             var blobClient = containerClient.GetBlobClient(fileUri);
@@ -921,9 +910,7 @@ public class FileAzureBusiness : IFileBusiness
         var requestedUris = fileUris.ToHashSet();
 
         // Create BlobContainerClient with connection string
-        var containerClient = new BlobContainerClient(
-            objectStorageConfig.AzureObjectConfig.AzureConnectionString,
-            objectStorageConfig.AzureObjectConfig.AzureContainerName);
+        var containerClient = AzureBlobClientFactory.CreateContainerClient(objectStorageConfig.AzureObjectConfig);
 
         if (!await containerClient.ExistsAsync())
             return results;
@@ -956,9 +943,7 @@ public class FileAzureBusiness : IFileBusiness
         var uploadId = Guid.NewGuid();
 
         // Verify container exists
-        var container = new BlobContainerClient(
-            objectStorageConfig.AzureObjectConfig.AzureConnectionString,
-            objectStorageConfig.AzureObjectConfig.AzureContainerName);
+        var container = AzureBlobClientFactory.CreateContainerClient(objectStorageConfig.AzureObjectConfig);
 
         await container.CreateIfNotExistsAsync();
 
@@ -988,9 +973,7 @@ public class FileAzureBusiness : IFileBusiness
 
         try
         {
-            var containerClient = new BlobContainerClient(
-                objectStorageConfig.AzureObjectConfig.AzureConnectionString,
-                objectStorageConfig.AzureObjectConfig.AzureContainerName);
+            var containerClient = AzureBlobClientFactory.CreateContainerClient(objectStorageConfig.AzureObjectConfig);
 
             if (!await containerClient.ExistsAsync())
                 return 0;
@@ -1033,9 +1016,7 @@ public class FileAzureBusiness : IFileBusiness
 
         try
         {
-            var containerClient = new BlobContainerClient(
-                objectStorageConfig.AzureObjectConfig.AzureConnectionString,
-                objectStorageConfig.AzureObjectConfig.AzureContainerName);
+            var containerClient = AzureBlobClientFactory.CreateContainerClient(objectStorageConfig.AzureObjectConfig);
 
             if (!await containerClient.ExistsAsync())
                 return 0;
@@ -1087,9 +1068,7 @@ public class FileAzureBusiness : IFileBusiness
         // We stage blocks to this blob without committing yet
         var blobName = $"organization_{organizationId}/project_{projectId}/datasource_{realDataSourceId}/uploads/{uploadId}";
 
-        var container = new BlobContainerClient(
-            objectStorageConfig.AzureObjectConfig.AzureConnectionString,
-            objectStorageConfig.AzureObjectConfig.AzureContainerName);
+        var container = AzureBlobClientFactory.CreateContainerClient(objectStorageConfig.AzureObjectConfig);
 
         if (!await container.ExistsAsync())
         {
@@ -1126,9 +1105,7 @@ public class FileAzureBusiness : IFileBusiness
             throw new ArgumentException("Azure configuration is null");
         }
 
-        var container = new BlobContainerClient(
-            objectStorageConfig.AzureObjectConfig.AzureConnectionString,
-            objectStorageConfig.AzureObjectConfig.AzureContainerName);
+        var container = AzureBlobClientFactory.CreateContainerClient(objectStorageConfig.AzureObjectConfig);
 
         if (!await container.ExistsAsync())
         {
@@ -1195,9 +1172,7 @@ public class FileAzureBusiness : IFileBusiness
             throw new ArgumentException("Upload ID is not specified.");
         }
 
-        var container = new BlobContainerClient(
-            objectStorageConfig.AzureObjectConfig.AzureConnectionString,
-            objectStorageConfig.AzureObjectConfig.AzureContainerName);
+        var container = AzureBlobClientFactory.CreateContainerClient(objectStorageConfig.AzureObjectConfig);
 
         var blobName = $"organization_{organizationId}/project_{projectId}/datasource_{realDataSourceId}/uploads/{uploadId}";
 
@@ -1236,12 +1211,10 @@ public class FileAzureBusiness : IFileBusiness
         int maxBatches,
         CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrWhiteSpace(config.AzureConnectionString))
-            throw new InvalidOperationException("AzureObjectConfig is missing a connection string.");
         if (string.IsNullOrWhiteSpace(config.AzureContainerName))
             throw new InvalidOperationException("AzureObjectConfig is missing a container name.");
 
-        var containerClient = new BlobContainerClient(config.AzureConnectionString, config.AzureContainerName);
+        var containerClient = AzureBlobClientFactory.CreateContainerClient(config);
 
         var result = new ScrapeResult();
         var currentBatch = new List<CreateRecordRequestDto>(batchSize);

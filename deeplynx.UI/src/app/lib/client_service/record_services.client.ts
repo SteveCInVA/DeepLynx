@@ -175,7 +175,6 @@ export async function getRecord(
     );
     return res.data;
   } catch (error) {
-    console.error(`Error fetching record ${recordId}:`, error);
     throw error;
   }
 }

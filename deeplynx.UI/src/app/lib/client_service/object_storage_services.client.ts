@@ -235,7 +235,6 @@ export async function getProjectObjectStorage(
         );
         return res.data;
     } catch (error) {
-        console.error(`Error fetching project object storage ${objectStorageId}:`, error);
         throw error;
     }
 }

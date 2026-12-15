@@ -152,7 +152,7 @@ public class FileS3Business : IFileBusiness
         return "";
     }
 
-    public Task<CreateObjectStorageRequestDto> CreateContainer(long organizationId, string? containerName, string? connectionString, bool isDefault = false, bool existingContainer = false)
+    public Task<CreateObjectStorageRequestDto> CreateContainer(long organizationId, string? containerName, string? connectionString, bool isDefault = false, bool existingContainer = false, AzureObjectConfigDto? azureConfig = null)
     {
         throw new NotImplementedException();
     }

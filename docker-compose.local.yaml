@@ -1,0 +1,36 @@
+services:
+  ui:
+    build:
+      args:
+        NEXTAUTH_SECRET: ${LOCAL_NEXTAUTH_SECRET:?Set LOCAL_NEXTAUTH_SECRET in .env}
+    environment:
+      NEXTAUTH_SECRET: ${LOCAL_NEXTAUTH_SECRET:?Set LOCAL_NEXTAUTH_SECRET in .env}
+    ports: !override
+      - "127.0.0.1:3000:3000"
+
+  docs:
+    ports: !override
+      - "127.0.0.1:3001:3001"
+
+  server:
+    environment:
+      POSTGRES_PASSWORD: ${LOCAL_POSTGRES_PASSWORD:?Set LOCAL_POSTGRES_PASSWORD in .env}
+      JWT_SECRET_KEY: ${LOCAL_JWT_SECRET:?Set LOCAL_JWT_SECRET in .env}
+      ENCRYPTION_KEY: ${LOCAL_ENCRYPTION_KEY:?Set LOCAL_ENCRYPTION_KEY in .env}
+      ENCRYPTION_IV: ${LOCAL_ENCRYPTION_IV:?Set LOCAL_ENCRYPTION_IV in .env}
+    ports: !override
+      - "127.0.0.1:5000:5000"
+      - "127.0.0.1:50051:50051"
+
+  nx-postgres:
+    environment:
+      POSTGRES_PASSWORD: ${LOCAL_POSTGRES_PASSWORD:?Set LOCAL_POSTGRES_PASSWORD in .env}
+    ports: !reset []
+
+  mcp:
+    ports: !override
+      - "127.0.0.1:43656:43656"
+
+volumes:
+  nx_postgres_data:
+    name: deeplynx-local-postgres-data

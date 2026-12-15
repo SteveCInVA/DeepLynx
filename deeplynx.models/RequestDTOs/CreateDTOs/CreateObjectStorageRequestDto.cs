@@ -32,7 +32,8 @@ public class ObjectStorageConfigDto
 
 public class AzureObjectConfigDto
 {
-    public string AzureConnectionString { get; set; } = null!;
+    public string? AzureConnectionString { get; set; }
+    public string? AuthenticationMode { get; set; }
     public string? AzureContainerName { get; set; }
     public string? AzureFilePath { get; set; }
     public bool ExistingContainer { get; set; }

@@ -6,6 +6,7 @@ import { auth } from "../auth";
 export async function proxy(request: NextRequest) {
   const pathname = request.nextUrl.pathname;
   const isAuthDisabled =
+    (process.env.NODE_ENV === "development" || process.env.NODE_ENV === "test") &&
     process.env.NEXT_PUBLIC_DISABLE_FRONTEND_AUTHENTICATION === "true";
 
   // ============================================================================

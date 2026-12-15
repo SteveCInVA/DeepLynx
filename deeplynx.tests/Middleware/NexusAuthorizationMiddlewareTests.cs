@@ -1480,7 +1480,8 @@ namespace deeplynx.tests.Middleware
                 _optionsMock.Object,
                 _loggerFactoryMock.Object,
                 _urlEncoder,
-                _serviceScopeFactory);
+                _serviceScopeFactory,
+                Mock.Of<Microsoft.Extensions.Hosting.IHostEnvironment>(e => e.EnvironmentName == "Development"));
         }
 
         private async Task<NexusAuthenticationMiddleware> CreateAndInitializeMiddleware(HttpContext context)
@@ -1681,6 +1682,35 @@ namespace deeplynx.tests.Middleware
             return (T)method?.Invoke(middleware, parameters)!;
         }
 
+        [Fact]
+        public async Task EnsureUserExistsAsync_DoesNotLinkOktaOrRebootstrapApiTokensIntoEntraIdentity()
+        {
+            var principal = new ClaimsPrincipal(new ClaimsIdentity(new[]
+            {
+                new Claim("email", $"entra-{Guid.NewGuid():N}@example.test"),
+                new Claim("uid", "okta-subject")
+            }, "TestAuth"));
+            var email = principal.FindFirst("email")!.Value;
+            var user = new User
+            {
+                Name = "Entra user", Email = email, Username = Guid.NewGuid().ToString(),
+                SsoId = $"entra:{Guid.NewGuid():D}:{Guid.NewGuid():D}",
+                AccountType = AccountType.Standard, IsActive = true, IsSysAdmin = false
+            };
+            Context.Users.Add(user);
+            await Context.SaveChangesAsync();
+            var originalKey = user.SsoId;
+
+            await Assert.ThrowsAsync<Microsoft.IdentityModel.Tokens.SecurityTokenValidationException>(() =>
+                InvokePrivateMethodAsync("EnsureUserExistsAsync", principal));
+            await InvokePrivateMethodAsync("EnsureUserExistsAsync", principal, true);
+
+            await Context.Entry(user).ReloadAsync();
+            Assert.Equal(originalKey, user.SsoId);
+            Assert.False(user.IsSysAdmin);
+            Assert.False(await Context.OrganizationUsers.AnyAsync(ou => ou.UserId == user.Id));
+        }
+
         private async Task InvokePrivateMethodAsync(string methodName, params object[] parameters)
         {
             var middleware = CreateMiddleware();
@@ -1688,7 +1718,9 @@ namespace deeplynx.tests.Middleware
                 methodName,
                 System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
 
-            var task = (Task)method?.Invoke(middleware, parameters)!;
+            var arguments = parameters.Concat(
+                Enumerable.Repeat<object>(Type.Missing, method!.GetParameters().Length - parameters.Length)).ToArray();
+            var task = (Task)method.Invoke(middleware, arguments)!;
             await task;
         }
 

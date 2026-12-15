@@ -2,15 +2,53 @@
 import NextAuth from "next-auth";
 import { JWT, JWTEncodeParams, JWTDecodeParams } from "next-auth/jwt";
 import Okta from "next-auth/providers/okta";
+import MicrosoftEntraID from "next-auth/providers/microsoft-entra-id";
 import jsonWebToken from "jsonwebtoken";
 import { cookies } from "next/headers";
+import { getEntraConfig, isAssignedHomeUser } from "./src/app/lib/entra-auth";
 
 export const runtime = "nodejs";
+const entra = getEntraConfig();
+if (process.env.NODE_ENV === "production" &&
+    process.env.NEXT_PUBLIC_DISABLE_FRONTEND_AUTHENTICATION === "true") {
+  throw new Error("Frontend authentication bypass is not allowed in production");
+}
 
 async function refreshAccessToken(token: JWT): Promise<JWT> {
   try {
     if (!token.refresh_token) {
       throw new Error("No refresh token available");
+    }
+
+    if (token.provider === "microsoft-entra-id") {
+      if (!entra) throw new Error("Entra is disabled");
+      const response = await fetch(
+        `https://login.microsoftonline.com/${entra.tenantId}/oauth2/v2.0/token`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/x-www-form-urlencoded" },
+          body: new URLSearchParams({
+            client_id: entra.clientId,
+            client_secret: entra.clientSecret,
+            grant_type: "refresh_token",
+            refresh_token: token.refresh_token as string,
+            scope: `openid profile email offline_access ${entra.apiScope}`,
+          }),
+          cache: "no-store",
+        },
+      );
+      const refreshed = await response.json();
+      if (!response.ok || !refreshed.access_token || !refreshed.expires_in) {
+        throw new Error("Entra refresh failed");
+      }
+      return {
+        ...token,
+        access_token: refreshed.access_token,
+        id_token: refreshed.id_token ?? token.id_token,
+        expires_at: Math.floor(Date.now() / 1000 + refreshed.expires_in),
+        refresh_token: refreshed.refresh_token ?? token.refresh_token,
+        error: undefined,
+      };
     }
 
     // Determine the correct auth server from the access token
@@ -91,7 +129,7 @@ async function refreshAccessToken(token: JWT): Promise<JWT> {
 
 export const { handlers, auth, signIn, signOut } = NextAuth({
   providers: [
-    Okta({
+    ...(!entra || process.env.OKTA_CLIENT_ID ? [Okta({
       clientId: process.env.OKTA_CLIENT_ID!,
       clientSecret: process.env.OKTA_CLIENT_SECRET!,
       issuer: process.env.OKTA_ISSUER,
@@ -101,9 +139,29 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
           redirect_uri: process.env.REDIRECT_LINK!,
         },
       },
-    }),
+    })] : []),
+    ...(entra ? [MicrosoftEntraID({
+      clientId: entra.clientId,
+      clientSecret: entra.clientSecret,
+      issuer: entra.issuer,
+      profile(profile) {
+        return {
+          id: profile.sub,
+          name: profile.name,
+          email: profile.email ?? profile.preferred_username,
+          image: null,
+        };
+      },
+      authorization: {
+        params: { scope: `openid profile email offline_access ${entra.apiScope}` },
+      },
+    })] : []),
   ],
   callbacks: {
+    async signIn({ account, profile }) {
+      if (account?.provider !== "microsoft-entra-id") return true;
+      return !!entra && !!profile && isAssignedHomeUser(profile, entra);
+    },
     async jwt({ token, account, profile }): Promise<JWT> {
       // Initial sign in
       if (account && profile) {
@@ -123,11 +181,12 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
 
         return {
           ...token,
+          provider: account.provider,
           access_token: account.access_token,
           id_token: account.id_token,
           expires_at: account.expires_at,
           refresh_token: account.refresh_token,
-          oktaId: profile.sub || undefined,
+          oktaId: account.provider === "okta" ? profile.sub : undefined,
           username: (profile as any).preferred_username || undefined,
           groups: (profile as any).groups || [],
           name: profile.name || undefined,
@@ -204,6 +263,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
     async redirect({ url, baseUrl }) {
       // Check if authentication is disabled
       const isAuthDisabled =
+        (process.env.NODE_ENV === "development" || process.env.NODE_ENV === "test") &&
         process.env.NEXT_PUBLIC_DISABLE_FRONTEND_AUTHENTICATION === "true";
 
       // If auth is disabled, always redirect to home or the requested URL

@@ -1,0 +1,344 @@
+# Adapted from sandbox.yaml for the private Azure pilot.
+# Do not start the workloads until the gates in deployment/README.md are cleared.
+# Replace every REPLACE_ value and the Key Vault object names before use.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: deeplynx
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: vault
+  namespace: deeplynx
+automountServiceAccountToken: false
+---
+apiVersion: secrets-store.csi.x-k8s.io/v1
+kind: SecretProviderClass
+metadata:
+  name: deeplynx-ui-vault
+  namespace: deeplynx
+spec:
+  provider: azure
+  parameters:
+    usePodIdentity: "false"
+    clientID: "649a5860-efc0-4b10-9fa5-cc18692e08b9"
+    keyvaultName: "deeplnx-kv-z44negcm"
+    tenantId: "c730ea68-a1db-4d70-a589-7f490e33d041"
+    objects: |
+      array:
+        - |
+          objectName: REPLACE_UI_CLIENT_SECRET_NAME
+          objectAlias: entra-client-secret
+          objectType: secret
+        - |
+          objectName: REPLACE_NEXTAUTH_SECRET_NAME
+          objectAlias: nextauth-secret
+          objectType: secret
+  secretObjects:
+    - secretName: deeplynx-ui-secrets
+      type: Opaque
+      data:
+        - objectName: entra-client-secret
+          key: entra-client-secret
+        - objectName: nextauth-secret
+          key: nextauth-secret
+---
+apiVersion: secrets-store.csi.x-k8s.io/v1
+kind: SecretProviderClass
+metadata:
+  name: deeplynx-api-vault
+  namespace: deeplynx
+spec:
+  provider: azure
+  parameters:
+    usePodIdentity: "false"
+    clientID: "649a5860-efc0-4b10-9fa5-cc18692e08b9"
+    keyvaultName: "deeplnx-kv-z44negcm"
+    tenantId: "c730ea68-a1db-4d70-a589-7f490e33d041"
+    objects: |
+      array:
+        - |
+          objectName: REPLACE_POSTGRES_PASSWORD_SECRET_NAME
+          objectAlias: postgres-password
+          objectType: secret
+        - |
+          objectName: REPLACE_JWT_SECRET_NAME
+          objectAlias: jwt-secret-key
+          objectType: secret
+        - |
+          objectName: REPLACE_ENCRYPTION_KEY_SECRET_NAME
+          objectAlias: encryption-key
+          objectType: secret
+        - |
+          objectName: REPLACE_ENCRYPTION_IV_SECRET_NAME
+          objectAlias: encryption-iv
+          objectType: secret
+        - |
+          objectName: REPLACE_STORAGE_CONNECTION_SECRET_NAME
+          objectAlias: storage-connection-string
+          objectType: secret
+  secretObjects:
+    - secretName: deeplynx-api-secrets
+      type: Opaque
+      data:
+        - objectName: postgres-password
+          key: postgres-password
+        - objectName: jwt-secret-key
+          key: jwt-secret-key
+        - objectName: encryption-key
+          key: encryption-key
+        - objectName: encryption-iv
+          key: encryption-iv
+        - objectName: storage-connection-string
+          key: storage-connection-string
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: deeplynx-duckdb
+  namespace: deeplynx
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: managed-csi
+  resources:
+    requests:
+      storage: 60Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: deeplynxbackend
+  namespace: deeplynx
+spec:
+  replicas: 0
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: deeplynxbackend
+  template:
+    metadata:
+      labels:
+        app: deeplynxbackend
+    spec:
+      serviceAccountName: vault
+      automountServiceAccountToken: false
+      securityContext:
+        fsGroup: 10001
+      containers:
+        - name: api
+          image: deeplnxacrz44negcmj7efe.azurecr.io/deeplynx-api:pilot-1
+          imagePullPolicy: Always
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          env:
+            - name: POSTGRES_DB_HOST
+              value: deeplnx-pg-z44negcmj7efe.postgres.database.azure.com
+            - name: POSTGRES_DB_NAME
+              value: deeplynx
+            - name: POSTGRES_PORT
+              value: "5432"
+            - name: POSTGRES_SSL_MODE
+              value: VerifyFull
+            - name: POSTGRES_USER
+              value: REPLACE_POSTGRES_USER
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: deeplynx-api-secrets
+                  key: postgres-password
+            - name: FILE_STORAGE_METHOD
+              value: azure_object
+            - name: AZURE_CONTAINER_NAME
+              value: REPLACE_BLOB_CONTAINER_NAME
+            - name: AZURE_OBJECT_CONNECTION_STRING
+              valueFrom:
+                secretKeyRef:
+                  name: deeplynx-api-secrets
+                  key: storage-connection-string
+            - name: DUCKDB_BASE_PATH
+              value: /data/duckdb
+            - name: ENCRYPTION_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: deeplynx-api-secrets
+                  key: encryption-key
+            - name: ENCRYPTION_IV
+              valueFrom:
+                secretKeyRef:
+                  name: deeplynx-api-secrets
+                  key: encryption-iv
+            - name: JWT_ISSUER
+              value: REPLACE_JWT_ISSUER
+            - name: JWT_AUDIENCE
+              value: REPLACE_JWT_AUDIENCE
+            - name: JWT_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: deeplynx-api-secrets
+                  key: jwt-secret-key
+            - name: DISABLE_BACKEND_AUTHENTICATION
+              value: "false"
+            - name: ENTRA_ENABLED
+              value: "true"
+            - name: ENTRA_TENANT_ID
+              value: c730ea68-a1db-4d70-a589-7f490e33d041
+            - name: ENTRA_API_AUDIENCE
+              value: 7616cb92-5e67-4fe1-96dc-77ac7d94046a
+            - name: ENTRA_REQUIRED_SCOPE
+              value: DeepLynx.Access
+            - name: ENTRA_REQUIRED_ROLE
+              value: DeepLynx.User
+            - name: ENTRA_INITIAL_ADMIN_OBJECT_ID
+              value: REPLACE_INITIAL_ADMIN_OBJECT_ID
+          ports:
+            - name: http
+              containerPort: 5000
+            - name: grpc
+              containerPort: 50051
+          readinessProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 500m
+              memory: 512Mi
+            limits:
+              cpu: "2"
+              memory: 2Gi
+          volumeMounts:
+            - name: duckdb-storage
+              mountPath: /data/duckdb
+            - name: keyvault-secrets
+              mountPath: /mnt/keyvault
+              readOnly: true
+      volumes:
+        - name: duckdb-storage
+          persistentVolumeClaim:
+            claimName: deeplynx-duckdb
+        - name: keyvault-secrets
+          csi:
+            driver: secrets-store.csi.k8s.io
+            readOnly: true
+            volumeAttributes:
+              secretProviderClass: deeplynx-api-vault
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: deeplynx-test
+  namespace: deeplynx
+spec:
+  replicas: 0
+  selector:
+    matchLabels:
+      app: deeplynx-test
+  template:
+    metadata:
+      labels:
+        app: deeplynx-test
+    spec:
+      serviceAccountName: vault
+      automountServiceAccountToken: false
+      containers:
+        - name: ui
+          image: deeplnxacrz44negcmj7efe.azurecr.io/deeplynx-ui:REPLACE_UI_TAG
+          imagePullPolicy: Always
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          env:
+            - name: NODE_ENV
+              value: production
+            - name: NEXTAUTH_URL
+              value: http://localhost:3000
+            - name: NEXTAUTH_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: deeplynx-ui-secrets
+                  key: nextauth-secret
+            - name: AUTH_TRUST_HOST
+              value: "true"
+            - name: NEXT_PUBLIC_DISABLE_FRONTEND_AUTHENTICATION
+              value: "false"
+            - name: NEXT_PUBLIC_API_VERSION
+              value: v2
+            - name: BACKEND_BASE_URL
+              value: http://deeplynx-backend-service/api
+            - name: ENTRA_ENABLED
+              value: "true"
+            - name: ENTRA_TENANT_ID
+              value: c730ea68-a1db-4d70-a589-7f490e33d041
+            - name: ENTRA_CLIENT_ID
+              value: 8ba32a68-9504-4683-a5e0-610d483428a3
+            - name: ENTRA_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: deeplynx-ui-secrets
+                  key: entra-client-secret
+            - name: ENTRA_API_SCOPE
+              value: api://c730ea68-a1db-4d70-a589-7f490e33d041/deeplnx-api-pilot-v1/DeepLynx.Access
+            - name: ENTRA_REQUIRED_ROLE
+              value: DeepLynx.User
+          ports:
+            - name: http
+              containerPort: 3000
+          readinessProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 250m
+              memory: 384Mi
+            limits:
+              cpu: "1"
+              memory: 1Gi
+          volumeMounts:
+            - name: keyvault-secrets
+              mountPath: /mnt/keyvault
+              readOnly: true
+      volumes:
+        - name: keyvault-secrets
+          csi:
+            driver: secrets-store.csi.k8s.io
+            readOnly: true
+            volumeAttributes:
+              secretProviderClass: deeplynx-ui-vault
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: deeplynx-service
+  namespace: deeplynx
+spec:
+  type: ClusterIP
+  selector:
+    app: deeplynx-test
+  ports:
+    - name: http
+      port: 80
+      targetPort: 3000
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: deeplynx-backend-service
+  namespace: deeplynx
+spec:
+  type: ClusterIP
+  selector:
+    app: deeplynxbackend
+  ports:
+    - name: http
+      port: 80
+      targetPort: 5000
+    - name: grpc
+      port: 50051
+      targetPort: 50051

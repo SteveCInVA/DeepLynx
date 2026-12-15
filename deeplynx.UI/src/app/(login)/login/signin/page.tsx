@@ -8,7 +8,7 @@ import "@/app/globals.css";
 import Image from "next/image";
 import Link from "next/link";
 import { useState, useEffect, Suspense } from "react";
-import { signIn } from "next-auth/react";
+import { signIn, getProviders } from "next-auth/react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useSafeSession } from "@/app/hooks/useSafeSession";
 import TopBanner from "@/app/(home)/components/VulnerabilityBanner";
@@ -17,14 +17,20 @@ function SigninContent() {
   const [isChecked, setChecked] = useState(true);
   const [isSigningIn, setIsSigningIn] = useState(false);
   const [hasAcknowledged, setHasAcknowledged] = useState(false);
+  const [providers, setProviders] = useState<{ id: string; name: string }[]>([]);
   const { data: session, status } = useSafeSession();
   const router = useRouter();
   const searchParams = useSearchParams();
   const returnUrl = searchParams.get("returnUrl");
   const { t } = useLanguage();
 
+  useEffect(() => {
+    getProviders().then((available) => setProviders(Object.values(available ?? {})));
+  }, []);
+
   // Check if auth is disabled
   const isAuthDisabled =
+    (process.env.NODE_ENV === "development" || process.env.NODE_ENV === "test") &&
     process.env.NEXT_PUBLIC_DISABLE_FRONTEND_AUTHENTICATION === "true";
 
   useEffect(() => {
@@ -106,7 +112,7 @@ function SigninContent() {
     );
   }
 
-  const handleOktaSignIn = async () => {
+  const handleProviderSignIn = async (provider: string) => {
     if (!hasAcknowledged) {
       return;
     }
@@ -116,7 +122,7 @@ function SigninContent() {
     // Construct the callback URL to include the returnUrl
     const callbackUrl = returnUrl || "/";
 
-    await signIn("okta", {
+    await signIn(provider, {
       callbackUrl: callbackUrl,
       redirect: true,
     });
@@ -206,16 +212,19 @@ function SigninContent() {
                 }}
               >
                 <div className="flex flex-col items-center gap-4">
+                  {providers.map((provider) => (
                   <button
-                    onClick={handleOktaSignIn}
+                    key={provider.id}
+                    onClick={() => handleProviderSignIn(provider.id)}
                     disabled={isSigningIn}
                     className="w-full py-4 text-sm text-center text-gray-50 bg-gray-700 border-2 border-black rounded-xl hover:bg-gray-600 transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
                   >
                     {isSigningIn && (
                       <span className="loading loading-spinner loading-sm"></span>
                     )}
-                    {t.translations.SIGN_IN}
+                    {t.translations.SIGN_IN} — {provider.name}
                   </button>
+                  ))}
                 </div>
               </div>
             </div>

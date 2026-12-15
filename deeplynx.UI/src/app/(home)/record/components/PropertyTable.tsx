@@ -15,6 +15,7 @@ import React, { useRef, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import {
   downloadFile,
+  downloadErrorMessage,
   getStorageType,
   isPresignedUrlStorage,
 } from "@/app/lib/client_service/file_services.client";
@@ -133,7 +134,6 @@ const PropertyTable: React.FC<PropertyTableProps> = ({
     setPreparingDownload(true);
 
     try {
-      // First, determine the storage type
       const storageType = await getStorageType(
         organization?.organizationId as number,
         projectId,
@@ -155,14 +155,8 @@ const PropertyTable: React.FC<PropertyTableProps> = ({
       let lastDisplayUpdateTime = startTime;
       let lastDisplayLoaded = 0;
 
-      const record = await getRecord(
-        organization?.organizationId as number,
-        projectId,
-        recordId,
-      )
-
-      const recordUri = record?.uri || "";
-      setIsFolder(recordUri?.endsWith("/"));
+      const record = await getRecord(organization?.organizationId as number, projectId, recordId);
+      setIsFolder(record?.uri?.endsWith("/") ?? false);
 
       await downloadFile(
         organization?.organizationId as number,
@@ -243,7 +237,7 @@ const PropertyTable: React.FC<PropertyTableProps> = ({
       if (axios.isAxiosError(error) && error.code === "ERR_CANCELED") {
         return;
       }
-      console.error("Download error:", error);
+      toast.error(downloadErrorMessage(error));
       setDownloadProgress(null);
       setTimeRemaining(null);
       setBytesDownloaded(null);

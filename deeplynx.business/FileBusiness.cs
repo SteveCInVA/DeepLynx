@@ -117,6 +117,7 @@ public class FileBusiness : IFileControllerBusiness
         var realDataSourceId = await ResolveDataSourceId(organizationId, projectId, dataSourceId);
         var realObjectStorageId = await ResolveObjectStorageId(organizationId, projectId, objectStorageId);
         var objectStorage = await _objectStorageBusiness.GetDecryptedObjectStorage(realObjectStorageId);
+        EnsureTabularUploadSupported(objectStorage, file.FileName);
         var fileBusiness = _factory.CreateFileBusiness(objectStorage.Type);
         var guid = Guid.NewGuid();
 
@@ -235,6 +236,7 @@ public class FileBusiness : IFileControllerBusiness
         if (record.ObjectStorageId == null) throw new KeyNotFoundException("Record needs an object storage id");
 
         var objectStorage = await _objectStorageBusiness.GetDecryptedObjectStorage(record.ObjectStorageId.Value);
+        EnsureTabularUploadSupported(objectStorage, file.FileName);
         var fileBusiness = _factory.CreateFileBusiness(objectStorage.Type);
         var guid = Guid.NewGuid();
 
@@ -355,6 +357,7 @@ public class FileBusiness : IFileControllerBusiness
         if (record.ObjectStorageId == null) throw new KeyNotFoundException("Record needs an object storage id");
 
         var objectStorage = await _objectStorageBusiness.GetDecryptedObjectStorage(record.ObjectStorageId.Value);
+        EnsureWorkloadDownloadSupported(objectStorage);
         var fileBusiness = _factory.CreateFileBusiness(objectStorage.Type);
 
         return await fileBusiness.DownloadFile(record, objectStorage.Config);
@@ -386,6 +389,7 @@ public class FileBusiness : IFileControllerBusiness
         if (record.ObjectStorageId == null) throw new KeyNotFoundException("Record needs an object storage id");
 
         var objectStorage = await _objectStorageBusiness.GetDecryptedObjectStorage(record.ObjectStorageId.Value);
+        EnsureWorkloadDownloadSupported(objectStorage);
         var fileBusiness = _factory.CreateFileBusiness(objectStorage.Type);
 
         var dto = new RecordResponseDto{
@@ -475,6 +479,7 @@ public class FileBusiness : IFileControllerBusiness
         var objectStorage = await _objectStorageBusiness.GetDecryptedObjectStorage(realObjectStorageId);
 
         request.FileName = SanitizedFormFile.SanitizeFileName(request.FileName);
+        EnsureTabularUploadSupported(objectStorage, request.FileName);
 
         var fileBusiness = _factory.CreateFileBusiness(objectStorage.Type);
 
@@ -603,6 +608,7 @@ public class FileBusiness : IFileControllerBusiness
         var objectStorage = await _objectStorageBusiness.GetDecryptedObjectStorage(realObjectStorageId);
 
         request.FileName = SanitizedFormFile.SanitizeFileName(request.FileName);
+        EnsureTabularUploadSupported(objectStorage, request.FileName);
 
         var fileBusiness = _factory.CreateFileBusiness(objectStorage.Type);
         var guid = Guid.NewGuid();
@@ -700,6 +706,7 @@ public class FileBusiness : IFileControllerBusiness
         request.FileName = SanitizedFormFile.SanitizeFileName(request.FileName);
 
         var objectStorage = await _objectStorageBusiness.GetDecryptedObjectStorage(record.ObjectStorageId.Value);
+        EnsureTabularUploadSupported(objectStorage, request.FileName);
         var fileBusiness = _factory.CreateFileBusiness(objectStorage.Type);
         var guid = Guid.NewGuid();
 
@@ -890,7 +897,7 @@ public class FileBusiness : IFileControllerBusiness
 
                     _logger.LogWarning(
                         ex,
-                        "Object storage {ObjectStorageId} not found or archived while backfilling file sizes",
+                        "Could not access object storage {ObjectStorageId} while backfilling file sizes",
                         storageGroup.Key);
 
                     continue;
@@ -1028,6 +1035,7 @@ public class FileBusiness : IFileControllerBusiness
         var objectStorage = await _objectStorageBusiness.GetDecryptedObjectStorage(realObjectStorageId);
 
         request.FileName = SanitizedFormFile.SanitizeFileName(request.FileName);
+        EnsureTabularUploadSupported(objectStorage, request.FileName);
 
         var fileBusiness = _factory.CreateFileBusiness(objectStorage.Type);
 
@@ -1082,6 +1090,11 @@ public class FileBusiness : IFileControllerBusiness
         var objectStorage = await _objectStorageBusiness.GetDecryptedObjectStorage(realObjectStorageId);
         var fileBusiness = _factory.CreateFileBusiness(objectStorage.Type);
 
+        if (IsWorkloadStorage(objectStorage))
+        {
+            var existingFileName = await fileBusiness.GetFileNameTus(organizationId, projectId, realDataSourceId, uploadId, objectStorage.Config);
+            EnsureTabularUploadSupported(objectStorage, existingFileName);
+        }
         var newOffset = await fileBusiness.UploadPartTus(organizationId, projectId, realDataSourceId, uploadId, uploadOffset,
             objectStorage.Config, uploadBody);
         var uploadLength = await fileBusiness.GetUploadLength(organizationId, projectId, realDataSourceId, uploadId, objectStorage.Config);
@@ -1181,7 +1194,10 @@ public class FileBusiness : IFileControllerBusiness
     {
         if (objectStorageId.HasValue)
         {
-            // object storage could be org-level so just return object storage, don't check for project existence
+            var exists = await _context.ObjectStorages.AnyAsync(storage =>
+                storage.Id == objectStorageId.Value && storage.OrganizationId == organizationId &&
+                (storage.ProjectId == null || storage.ProjectId == projectId) && !storage.IsArchived);
+            if (!exists) throw new KeyNotFoundException("Object storage not found in this project or organization.");
             return objectStorageId.Value;
         }
 
@@ -1219,6 +1235,24 @@ public class FileBusiness : IFileControllerBusiness
     private static bool IsTabularFileExtension(string fileExtension)
     {
         return fileExtension == "csv" || fileExtension == "parquet";
+    }
+
+    private static bool IsWorkloadStorage(ObjectStorageDecryptedDto storage) =>
+        storage.Type == "azure_object" &&
+        AzureBlobClientFactory.IsWorkloadIdentity(storage.Config.AzureObjectConfig
+            ?? throw new InvalidOperationException("Azure object storage configuration is missing."));
+
+    private static void EnsureWorkloadDownloadSupported(ObjectStorageDecryptedDto storage)
+    {
+        if (IsWorkloadStorage(storage))
+            throw new NotSupportedException("Workload identity downloads are disabled until file ownership can be verified.");
+    }
+
+    private static void EnsureTabularUploadSupported(ObjectStorageDecryptedDto storage, string fileName)
+    {
+        if (IsTabularFileExtension(Path.GetExtension(fileName).TrimStart('.').ToLowerInvariant()) &&
+            IsWorkloadStorage(storage))
+            throw new NotSupportedException("Tabular uploads are unavailable with workload identity because metadata extraction is not supported.");
     }
 
     private static async Task<bool> HasNonWhitespaceContent(Func<Stream> openReadStream)
@@ -1293,6 +1327,7 @@ public class FileBusiness : IFileControllerBusiness
         if (record.ObjectStorageId == null) throw new KeyNotFoundException("Record needs an object storage id");
 
         var objectStorage = await _objectStorageBusiness.GetDecryptedObjectStorage(record.ObjectStorageId.Value);
+        EnsureWorkloadDownloadSupported(objectStorage);
         var fileBusiness = _factory.CreateFileBusiness(objectStorage.Type);
 
         if (!IsValidAppendedFile(record, objectStorage))

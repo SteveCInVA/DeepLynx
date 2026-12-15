@@ -40,12 +40,11 @@ public class UserContextMiddleware
                     UserContextStorage.Token = authHeader["Bearer ".Length..].Trim();
                 }
 
-                // Log all claims for debugging
-                var allClaims = context.User.Claims.Select(c => $"{c.Type}={c.Value}");
-                _logger.LogInformation($"Available claims: {string.Join(", ", allClaims)}");
-
                 // Try to extract email from multiple possible claim types
-                var email = ClaimsEmailExtractor.ExtractEmail(context.User);
+                var isEntra = context.User.Identity.AuthenticationType == EntraTokenValidator.AuthenticationType;
+                var email = isEntra
+                    ? context.User.FindFirst("email")?.Value ?? context.User.FindFirst("preferred_username")?.Value
+                    : ClaimsEmailExtractor.ExtractEmail(context.User);
 
                 if (!string.IsNullOrEmpty(email))
                 {
@@ -55,8 +54,21 @@ public class UserContextMiddleware
                     using (var scope = _serviceScopeFactory.CreateScope())
                     {
                         var dbContext = scope.ServiceProvider.GetRequiredService<DeeplynxContext>();
-                        var user = await dbContext.Users
-                            .FirstOrDefaultAsync(u => u.Email.ToLower() == email.ToLower() && !u.IsArchived);
+                        User? user;
+                        if (isEntra)
+                        {
+                            var key = EntraTokenValidator.IdentityKey(context.User);
+                            user = await dbContext.Users.SingleOrDefaultAsync(u =>
+                                u.SsoId == key && u.IsActive && !u.IsArchived);
+                        }
+                        else
+                        {
+                            var isApiToken = context.User.Identity.AuthenticationType ==
+                                NexusAuthenticationMiddleware.ApiTokenAuthenticationType;
+                            user = await dbContext.Users
+                                .FirstOrDefaultAsync(u => u.Email.ToLower() == email.ToLower() && !u.IsArchived &&
+                                    (isApiToken || u.SsoId == null || !u.SsoId.StartsWith("entra:")));
+                        }
 
                         if (user != null)
                         {

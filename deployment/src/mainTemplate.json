@@ -1,0 +1,1595 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+  "languageVersion": "2.0",
+  "contentVersion": "1.0.0.0",
+  "metadata": {
+    "_generator": {
+      "name": "bicep",
+      "version": "0.49.2.45890",
+      "templateHash": "6089161433071366661"
+    }
+  },
+  "parameters": {
+    "namePrefix": {
+      "type": "string",
+      "defaultValue": "deeplnx",
+      "minLength": 3,
+      "maxLength": 10,
+      "metadata": {
+        "description": "Lowercase alphanumeric resource-name prefix for Azure resources. Deploy only to the already-created resource group rg-deeplnx-05."
+      }
+    },
+    "location": {
+      "type": "string",
+      "metadata": {
+        "description": "Azure region selected for the deployment."
+      }
+    },
+    "aksAdminObjectId": {
+      "type": "string",
+      "minLength": 36,
+      "maxLength": 36,
+      "metadata": {
+        "description": "Object ID of the initial AKS administrator in the cluster tenant."
+      }
+    },
+    "aksAdminPrincipalType": {
+      "type": "string",
+      "allowedValues": [
+        "User",
+        "Group",
+        "ServicePrincipal"
+      ],
+      "metadata": {
+        "description": "Principal type of the AKS administrator object."
+      }
+    },
+    "aksTenantId": {
+      "type": "string",
+      "minLength": 36,
+      "maxLength": 36,
+      "metadata": {
+        "description": "Microsoft Entra tenant ID for AKS authentication; must match the subscription tenant."
+      }
+    },
+    "aksAdminAuthorizedCidrs": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "minLength": 1,
+      "maxLength": 200,
+      "metadata": {
+        "description": "Externally validated, approved stable public IPv4 CIDRs for team, VPN, and CI access. Network access is separate from Entra RBAC; AKS may also authorize its Standard load balancer outbound IP."
+      }
+    },
+    "postgresAdministratorLogin": {
+      "type": "string",
+      "minLength": 1,
+      "metadata": {
+        "description": "PostgreSQL administrator login; not the application runtime user."
+      }
+    },
+    "postgresAdministratorPassword": {
+      "type": "securestring",
+      "minLength": 8,
+      "metadata": {
+        "description": "PostgreSQL administrator password. Supply securely, never in source control."
+      }
+    },
+    "aksNodeVmSize": {
+      "type": "string",
+      "defaultValue": "Standard_D4ds_v7",
+      "metadata": {
+        "description": "VM SKU for the small pilot system node pool; check regional availability and quota."
+      }
+    },
+    "aksNodeCount": {
+      "type": "int",
+      "defaultValue": 2,
+      "minValue": 1,
+      "maxValue": 5,
+      "metadata": {
+        "description": "Initial system node count; not a production capacity recommendation."
+      }
+    },
+    "blobWorkloadNamespace": {
+      "type": "string",
+      "defaultValue": "deeplnx",
+      "metadata": {
+        "description": "Kubernetes namespace to bind to the Blob workload identity; create it separately."
+      }
+    },
+    "blobServiceAccount": {
+      "type": "string",
+      "defaultValue": "blob",
+      "metadata": {
+        "description": "Kubernetes service account to bind to the Blob workload identity; create it separately."
+      }
+    },
+    "vaultWorkloadNamespace": {
+      "type": "string",
+      "defaultValue": "deeplnx",
+      "metadata": {
+        "description": "Kubernetes namespace to bind to the Key Vault workload identity; create it separately."
+      }
+    },
+    "vaultServiceAccount": {
+      "type": "string",
+      "defaultValue": "vault",
+      "metadata": {
+        "description": "Kubernetes service account to bind to the Key Vault workload identity; create it separately."
+      }
+    },
+    "entraPilotUserObjectIds": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "minLength": 1,
+      "metadata": {
+        "description": "Object IDs of native member users in the approved home tenant who may use the Entra pilot. Include the initial administrator; do not include guests."
+      }
+    },
+    "grantApiAdminConsent": {
+      "type": "bool",
+      "defaultValue": false,
+      "metadata": {
+        "description": "Explicitly grant tenant-wide admin consent for only the UI application to the DeepLynx API delegated scope. Defaults to no consent."
+      }
+    },
+    "entraAdditionalHttpsRedirectUri": {
+      "type": "string",
+      "defaultValue": "",
+      "maxLength": 2048,
+      "metadata": {
+        "description": "Optional additional exact HTTPS Auth.js callback URI for a future deployed UI. Leave empty for the localhost-only pilot."
+      }
+    }
+  },
+  "variables": {
+    "suffix": "[uniqueString(resourceGroup().id)]",
+    "compactPrefix": "[toLower(parameters('namePrefix'))]",
+    "registryName": "[format('{0}acr{1}', variables('compactPrefix'), variables('suffix'))]",
+    "storageName": "[format('{0}st{1}', variables('compactPrefix'), substring(variables('suffix'), 0, 11))]",
+    "vaultName": "[format('{0}-kv-{1}', variables('compactPrefix'), substring(variables('suffix'), 0, 8))]",
+    "postgresName": "[format('{0}-pg-{1}', variables('compactPrefix'), variables('suffix'))]",
+    "aksName": "[format('{0}-aks-{1}', variables('compactPrefix'), substring(variables('suffix'), 0, 8))]"
+  },
+  "resources": {
+    "network": {
+      "type": "Microsoft.Resources/deployments",
+      "apiVersion": "2025-04-01",
+      "name": "network",
+      "properties": {
+        "expressionEvaluationOptions": {
+          "scope": "inner"
+        },
+        "mode": "Incremental",
+        "parameters": {
+          "location": {
+            "value": "[parameters('location')]"
+          },
+          "namePrefix": {
+            "value": "[parameters('namePrefix')]"
+          }
+        },
+        "template": {
+          "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+          "contentVersion": "1.0.0.0",
+          "metadata": {
+            "_generator": {
+              "name": "bicep",
+              "version": "0.49.2.45890",
+              "templateHash": "7029525457322021709"
+            }
+          },
+          "parameters": {
+            "location": {
+              "type": "string"
+            },
+            "namePrefix": {
+              "type": "string"
+            }
+          },
+          "resources": [
+            {
+              "type": "Microsoft.Network/virtualNetworks",
+              "apiVersion": "2024-05-01",
+              "name": "[format('{0}-vnet', parameters('namePrefix'))]",
+              "location": "[parameters('location')]",
+              "properties": {
+                "addressSpace": {
+                  "addressPrefixes": [
+                    "10.20.0.0/16"
+                  ]
+                },
+                "subnets": [
+                  {
+                    "name": "aks",
+                    "properties": {
+                      "addressPrefix": "10.20.0.0/22",
+                      "defaultOutboundAccess": false
+                    }
+                  },
+                  {
+                    "name": "private-endpoints",
+                    "properties": {
+                      "addressPrefix": "10.20.4.0/24",
+                      "privateEndpointNetworkPolicies": "Disabled",
+                      "defaultOutboundAccess": false
+                    }
+                  },
+                  {
+                    "name": "postgres",
+                    "properties": {
+                      "addressPrefix": "10.20.5.0/24",
+                      "defaultOutboundAccess": false,
+                      "serviceEndpoints": [
+                        {
+                          "service": "Microsoft.Storage"
+                        }
+                      ],
+                      "delegations": [
+                        {
+                          "name": "postgres",
+                          "properties": {
+                            "serviceName": "Microsoft.DBforPostgreSQL/flexibleServers"
+                          }
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          ],
+          "outputs": {
+            "vnetName": {
+              "type": "string",
+              "value": "[format('{0}-vnet', parameters('namePrefix'))]"
+            },
+            "vnetId": {
+              "type": "string",
+              "value": "[resourceId('Microsoft.Network/virtualNetworks', format('{0}-vnet', parameters('namePrefix')))]"
+            },
+            "aksSubnetName": {
+              "type": "string",
+              "value": "aks"
+            },
+            "privateEndpointSubnetId": {
+              "type": "string",
+              "value": "[format('{0}/subnets/private-endpoints', resourceId('Microsoft.Network/virtualNetworks', format('{0}-vnet', parameters('namePrefix'))))]"
+            },
+            "postgresSubnetId": {
+              "type": "string",
+              "value": "[format('{0}/subnets/postgres', resourceId('Microsoft.Network/virtualNetworks', format('{0}-vnet', parameters('namePrefix'))))]"
+            }
+          }
+        }
+      }
+    },
+    "data": {
+      "type": "Microsoft.Resources/deployments",
+      "apiVersion": "2025-04-01",
+      "name": "data",
+      "properties": {
+        "expressionEvaluationOptions": {
+          "scope": "inner"
+        },
+        "mode": "Incremental",
+        "parameters": {
+          "location": {
+            "value": "[parameters('location')]"
+          },
+          "registryName": {
+            "value": "[variables('registryName')]"
+          },
+          "storageName": {
+            "value": "[variables('storageName')]"
+          },
+          "vaultName": {
+            "value": "[variables('vaultName')]"
+          },
+          "postgresName": {
+            "value": "[variables('postgresName')]"
+          },
+          "postgresAdministratorLogin": {
+            "value": "[parameters('postgresAdministratorLogin')]"
+          },
+          "postgresAdministratorPassword": {
+            "value": "[parameters('postgresAdministratorPassword')]"
+          },
+          "vnetId": {
+            "value": "[reference('network').outputs.vnetId.value]"
+          },
+          "privateEndpointSubnetId": {
+            "value": "[reference('network').outputs.privateEndpointSubnetId.value]"
+          },
+          "postgresSubnetId": {
+            "value": "[reference('network').outputs.postgresSubnetId.value]"
+          }
+        },
+        "template": {
+          "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+          "contentVersion": "1.0.0.0",
+          "metadata": {
+            "_generator": {
+              "name": "bicep",
+              "version": "0.49.2.45890",
+              "templateHash": "6815916925582249475"
+            }
+          },
+          "parameters": {
+            "location": {
+              "type": "string"
+            },
+            "registryName": {
+              "type": "string"
+            },
+            "storageName": {
+              "type": "string"
+            },
+            "vaultName": {
+              "type": "string"
+            },
+            "postgresName": {
+              "type": "string"
+            },
+            "postgresAdministratorLogin": {
+              "type": "string"
+            },
+            "postgresAdministratorPassword": {
+              "type": "securestring"
+            },
+            "vnetId": {
+              "type": "string"
+            },
+            "privateEndpointSubnetId": {
+              "type": "string"
+            },
+            "postgresSubnetId": {
+              "type": "string"
+            }
+          },
+          "resources": [
+            {
+              "type": "Microsoft.ContainerRegistry/registries",
+              "apiVersion": "2025-11-01",
+              "name": "[parameters('registryName')]",
+              "location": "[parameters('location')]",
+              "sku": {
+                "name": "Basic"
+              },
+              "properties": {
+                "adminUserEnabled": false,
+                "anonymousPullEnabled": false,
+                "publicNetworkAccess": "Enabled",
+                "roleAssignmentMode": "LegacyRegistryPermissions"
+              }
+            },
+            {
+              "type": "Microsoft.Storage/storageAccounts",
+              "apiVersion": "2023-05-01",
+              "name": "[parameters('storageName')]",
+              "location": "[parameters('location')]",
+              "kind": "StorageV2",
+              "sku": {
+                "name": "Standard_LRS"
+              },
+              "properties": {
+                "allowBlobPublicAccess": false,
+                "allowSharedKeyAccess": false,
+                "minimumTlsVersion": "TLS1_2",
+                "supportsHttpsTrafficOnly": true,
+                "publicNetworkAccess": "Disabled",
+                "networkAcls": {
+                  "bypass": "None",
+                  "defaultAction": "Deny"
+                }
+              }
+            },
+            {
+              "type": "Microsoft.KeyVault/vaults",
+              "apiVersion": "2023-07-01",
+              "name": "[parameters('vaultName')]",
+              "location": "[parameters('location')]",
+              "properties": {
+                "tenantId": "[subscription().tenantId]",
+                "sku": {
+                  "family": "A",
+                  "name": "standard"
+                },
+                "enableRbacAuthorization": true,
+                "enableSoftDelete": true,
+                "enablePurgeProtection": true,
+                "softDeleteRetentionInDays": 90,
+                "publicNetworkAccess": "Disabled",
+                "networkAcls": {
+                  "bypass": "None",
+                  "defaultAction": "Deny"
+                }
+              }
+            },
+            {
+              "type": "Microsoft.Network/privateDnsZones",
+              "apiVersion": "2024-06-01",
+              "name": "private.postgres.database.azure.com",
+              "location": "global"
+            },
+            {
+              "type": "Microsoft.Network/privateDnsZones/virtualNetworkLinks",
+              "apiVersion": "2024-06-01",
+              "name": "[format('{0}/{1}', 'private.postgres.database.azure.com', 'vnet-link')]",
+              "location": "global",
+              "properties": {
+                "registrationEnabled": false,
+                "virtualNetwork": {
+                  "id": "[parameters('vnetId')]"
+                }
+              },
+              "dependsOn": [
+                "[resourceId('Microsoft.Network/privateDnsZones', 'private.postgres.database.azure.com')]"
+              ]
+            },
+            {
+              "type": "Microsoft.DBforPostgreSQL/flexibleServers",
+              "apiVersion": "2024-08-01",
+              "name": "[parameters('postgresName')]",
+              "location": "[parameters('location')]",
+              "sku": {
+                "name": "Standard_B2s",
+                "tier": "Burstable"
+              },
+              "properties": {
+                "version": "16",
+                "administratorLogin": "[parameters('postgresAdministratorLogin')]",
+                "administratorLoginPassword": "[parameters('postgresAdministratorPassword')]",
+                "network": {
+                  "delegatedSubnetResourceId": "[parameters('postgresSubnetId')]",
+                  "privateDnsZoneArmResourceId": "[resourceId('Microsoft.Network/privateDnsZones', 'private.postgres.database.azure.com')]",
+                  "publicNetworkAccess": "Disabled"
+                },
+                "storage": {
+                  "storageSizeGB": 32
+                },
+                "backup": {
+                  "backupRetentionDays": 7,
+                  "geoRedundantBackup": "Disabled"
+                },
+                "highAvailability": {
+                  "mode": "Disabled"
+                }
+              },
+              "dependsOn": [
+                "[resourceId('Microsoft.Network/privateDnsZones', 'private.postgres.database.azure.com')]",
+                "[resourceId('Microsoft.Network/privateDnsZones/virtualNetworkLinks', 'private.postgres.database.azure.com', 'vnet-link')]"
+              ]
+            },
+            {
+              "type": "Microsoft.DBforPostgreSQL/flexibleServers/databases",
+              "apiVersion": "2024-08-01",
+              "name": "[format('{0}/{1}', parameters('postgresName'), 'deeplynx')]",
+              "properties": {
+                "charset": "UTF8",
+                "collation": "en_US.UTF8"
+              },
+              "dependsOn": [
+                "[resourceId('Microsoft.DBforPostgreSQL/flexibleServers', parameters('postgresName'))]"
+              ]
+            },
+            {
+              "type": "Microsoft.DBforPostgreSQL/flexibleServers/configurations",
+              "apiVersion": "2024-08-01",
+              "name": "[format('{0}/{1}', parameters('postgresName'), 'azure.extensions')]",
+              "properties": {
+                "source": "user-override",
+                "value": "VECTOR"
+              },
+              "dependsOn": [
+                "[resourceId('Microsoft.DBforPostgreSQL/flexibleServers', parameters('postgresName'))]"
+              ]
+            },
+            {
+              "type": "Microsoft.DBforPostgreSQL/flexibleServers/configurations",
+              "apiVersion": "2024-08-01",
+              "name": "[format('{0}/{1}', parameters('postgresName'), 'require_secure_transport')]",
+              "properties": {
+                "source": "user-override",
+                "value": "ON"
+              },
+              "dependsOn": [
+                "[resourceId('Microsoft.DBforPostgreSQL/flexibleServers', parameters('postgresName'))]"
+              ]
+            },
+            {
+              "type": "Microsoft.Resources/deployments",
+              "apiVersion": "2025-04-01",
+              "name": "blob-endpoint",
+              "properties": {
+                "expressionEvaluationOptions": {
+                  "scope": "inner"
+                },
+                "mode": "Incremental",
+                "parameters": {
+                  "location": {
+                    "value": "[parameters('location')]"
+                  },
+                  "endpointName": {
+                    "value": "[format('{0}-blob-pe', parameters('storageName'))]"
+                  },
+                  "targetId": {
+                    "value": "[resourceId('Microsoft.Storage/storageAccounts', parameters('storageName'))]"
+                  },
+                  "groupId": {
+                    "value": "blob"
+                  },
+                  "zoneName": {
+                    "value": "[format('privatelink.blob.{0}', environment().suffixes.storage)]"
+                  },
+                  "vnetId": {
+                    "value": "[parameters('vnetId')]"
+                  },
+                  "subnetId": {
+                    "value": "[parameters('privateEndpointSubnetId')]"
+                  }
+                },
+                "template": {
+                  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+                  "contentVersion": "1.0.0.0",
+                  "metadata": {
+                    "_generator": {
+                      "name": "bicep",
+                      "version": "0.49.2.45890",
+                      "templateHash": "18079784066031034446"
+                    }
+                  },
+                  "parameters": {
+                    "location": {
+                      "type": "string"
+                    },
+                    "endpointName": {
+                      "type": "string"
+                    },
+                    "targetId": {
+                      "type": "string"
+                    },
+                    "groupId": {
+                      "type": "string"
+                    },
+                    "zoneName": {
+                      "type": "string"
+                    },
+                    "vnetId": {
+                      "type": "string"
+                    },
+                    "subnetId": {
+                      "type": "string"
+                    }
+                  },
+                  "resources": [
+                    {
+                      "type": "Microsoft.Network/privateDnsZones",
+                      "apiVersion": "2024-06-01",
+                      "name": "[parameters('zoneName')]",
+                      "location": "global"
+                    },
+                    {
+                      "type": "Microsoft.Network/privateDnsZones/virtualNetworkLinks",
+                      "apiVersion": "2024-06-01",
+                      "name": "[format('{0}/{1}', parameters('zoneName'), 'vnet-link')]",
+                      "location": "global",
+                      "properties": {
+                        "registrationEnabled": false,
+                        "virtualNetwork": {
+                          "id": "[parameters('vnetId')]"
+                        }
+                      },
+                      "dependsOn": [
+                        "[resourceId('Microsoft.Network/privateDnsZones', parameters('zoneName'))]"
+                      ]
+                    },
+                    {
+                      "type": "Microsoft.Network/privateEndpoints",
+                      "apiVersion": "2024-05-01",
+                      "name": "[parameters('endpointName')]",
+                      "location": "[parameters('location')]",
+                      "properties": {
+                        "subnet": {
+                          "id": "[parameters('subnetId')]"
+                        },
+                        "privateLinkServiceConnections": [
+                          {
+                            "name": "service",
+                            "properties": {
+                              "privateLinkServiceId": "[parameters('targetId')]",
+                              "groupIds": [
+                                "[parameters('groupId')]"
+                              ]
+                            }
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "type": "Microsoft.Network/privateEndpoints/privateDnsZoneGroups",
+                      "apiVersion": "2024-05-01",
+                      "name": "[format('{0}/{1}', parameters('endpointName'), 'default')]",
+                      "properties": {
+                        "privateDnsZoneConfigs": [
+                          {
+                            "name": "zone",
+                            "properties": {
+                              "privateDnsZoneId": "[resourceId('Microsoft.Network/privateDnsZones', parameters('zoneName'))]"
+                            }
+                          }
+                        ]
+                      },
+                      "dependsOn": [
+                        "[resourceId('Microsoft.Network/privateEndpoints', parameters('endpointName'))]",
+                        "[resourceId('Microsoft.Network/privateDnsZones', parameters('zoneName'))]"
+                      ]
+                    }
+                  ]
+                }
+              },
+              "dependsOn": [
+                "[resourceId('Microsoft.Storage/storageAccounts', parameters('storageName'))]"
+              ]
+            },
+            {
+              "type": "Microsoft.Resources/deployments",
+              "apiVersion": "2025-04-01",
+              "name": "vault-endpoint",
+              "properties": {
+                "expressionEvaluationOptions": {
+                  "scope": "inner"
+                },
+                "mode": "Incremental",
+                "parameters": {
+                  "location": {
+                    "value": "[parameters('location')]"
+                  },
+                  "endpointName": {
+                    "value": "[format('{0}-pe', parameters('vaultName'))]"
+                  },
+                  "targetId": {
+                    "value": "[resourceId('Microsoft.KeyVault/vaults', parameters('vaultName'))]"
+                  },
+                  "groupId": {
+                    "value": "vault"
+                  },
+                  "zoneName": {
+                    "value": "privatelink.vaultcore.azure.net"
+                  },
+                  "vnetId": {
+                    "value": "[parameters('vnetId')]"
+                  },
+                  "subnetId": {
+                    "value": "[parameters('privateEndpointSubnetId')]"
+                  }
+                },
+                "template": {
+                  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+                  "contentVersion": "1.0.0.0",
+                  "metadata": {
+                    "_generator": {
+                      "name": "bicep",
+                      "version": "0.49.2.45890",
+                      "templateHash": "18079784066031034446"
+                    }
+                  },
+                  "parameters": {
+                    "location": {
+                      "type": "string"
+                    },
+                    "endpointName": {
+                      "type": "string"
+                    },
+                    "targetId": {
+                      "type": "string"
+                    },
+                    "groupId": {
+                      "type": "string"
+                    },
+                    "zoneName": {
+                      "type": "string"
+                    },
+                    "vnetId": {
+                      "type": "string"
+                    },
+                    "subnetId": {
+                      "type": "string"
+                    }
+                  },
+                  "resources": [
+                    {
+                      "type": "Microsoft.Network/privateDnsZones",
+                      "apiVersion": "2024-06-01",
+                      "name": "[parameters('zoneName')]",
+                      "location": "global"
+                    },
+                    {
+                      "type": "Microsoft.Network/privateDnsZones/virtualNetworkLinks",
+                      "apiVersion": "2024-06-01",
+                      "name": "[format('{0}/{1}', parameters('zoneName'), 'vnet-link')]",
+                      "location": "global",
+                      "properties": {
+                        "registrationEnabled": false,
+                        "virtualNetwork": {
+                          "id": "[parameters('vnetId')]"
+                        }
+                      },
+                      "dependsOn": [
+                        "[resourceId('Microsoft.Network/privateDnsZones', parameters('zoneName'))]"
+                      ]
+                    },
+                    {
+                      "type": "Microsoft.Network/privateEndpoints",
+                      "apiVersion": "2024-05-01",
+                      "name": "[parameters('endpointName')]",
+                      "location": "[parameters('location')]",
+                      "properties": {
+                        "subnet": {
+                          "id": "[parameters('subnetId')]"
+                        },
+                        "privateLinkServiceConnections": [
+                          {
+                            "name": "service",
+                            "properties": {
+                              "privateLinkServiceId": "[parameters('targetId')]",
+                              "groupIds": [
+                                "[parameters('groupId')]"
+                              ]
+                            }
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "type": "Microsoft.Network/privateEndpoints/privateDnsZoneGroups",
+                      "apiVersion": "2024-05-01",
+                      "name": "[format('{0}/{1}', parameters('endpointName'), 'default')]",
+                      "properties": {
+                        "privateDnsZoneConfigs": [
+                          {
+                            "name": "zone",
+                            "properties": {
+                              "privateDnsZoneId": "[resourceId('Microsoft.Network/privateDnsZones', parameters('zoneName'))]"
+                            }
+                          }
+                        ]
+                      },
+                      "dependsOn": [
+                        "[resourceId('Microsoft.Network/privateEndpoints', parameters('endpointName'))]",
+                        "[resourceId('Microsoft.Network/privateDnsZones', parameters('zoneName'))]"
+                      ]
+                    }
+                  ]
+                }
+              },
+              "dependsOn": [
+                "[resourceId('Microsoft.KeyVault/vaults', parameters('vaultName'))]"
+              ]
+            }
+          ],
+          "outputs": {
+            "registryName": {
+              "type": "string",
+              "value": "[parameters('registryName')]"
+            },
+            "registryLoginServer": {
+              "type": "string",
+              "value": "[reference(resourceId('Microsoft.ContainerRegistry/registries', parameters('registryName')), '2025-11-01').loginServer]"
+            },
+            "storageName": {
+              "type": "string",
+              "value": "[parameters('storageName')]"
+            },
+            "storageBlobEndpoint": {
+              "type": "string",
+              "value": "[reference(resourceId('Microsoft.Storage/storageAccounts', parameters('storageName')), '2023-05-01').primaryEndpoints.blob]"
+            },
+            "vaultName": {
+              "type": "string",
+              "value": "[parameters('vaultName')]"
+            },
+            "vaultUri": {
+              "type": "string",
+              "value": "[reference(resourceId('Microsoft.KeyVault/vaults', parameters('vaultName')), '2023-07-01').vaultUri]"
+            },
+            "postgresFqdn": {
+              "type": "string",
+              "value": "[reference(resourceId('Microsoft.DBforPostgreSQL/flexibleServers', parameters('postgresName')), '2024-08-01').fullyQualifiedDomainName]"
+            }
+          }
+        }
+      },
+      "dependsOn": [
+        "network"
+      ]
+    },
+    "aks": {
+      "type": "Microsoft.Resources/deployments",
+      "apiVersion": "2025-04-01",
+      "name": "aks",
+      "properties": {
+        "expressionEvaluationOptions": {
+          "scope": "inner"
+        },
+        "mode": "Incremental",
+        "parameters": {
+          "location": {
+            "value": "[parameters('location')]"
+          },
+          "name": {
+            "value": "[variables('aksName')]"
+          },
+          "vnetName": {
+            "value": "[reference('network').outputs.vnetName.value]"
+          },
+          "subnetName": {
+            "value": "[reference('network').outputs.aksSubnetName.value]"
+          },
+          "adminObjectId": {
+            "value": "[parameters('aksAdminObjectId')]"
+          },
+          "adminPrincipalType": {
+            "value": "[parameters('aksAdminPrincipalType')]"
+          },
+          "tenantId": {
+            "value": "[parameters('aksTenantId')]"
+          },
+          "adminAuthorizedCidrs": {
+            "value": "[parameters('aksAdminAuthorizedCidrs')]"
+          },
+          "nodeVmSize": {
+            "value": "[parameters('aksNodeVmSize')]"
+          },
+          "nodeCount": {
+            "value": "[parameters('aksNodeCount')]"
+          }
+        },
+        "template": {
+          "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+          "languageVersion": "2.0",
+          "contentVersion": "1.0.0.0",
+          "metadata": {
+            "_generator": {
+              "name": "bicep",
+              "version": "0.49.2.45890",
+              "templateHash": "11540601798456603020"
+            }
+          },
+          "parameters": {
+            "location": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "vnetName": {
+              "type": "string"
+            },
+            "subnetName": {
+              "type": "string"
+            },
+            "adminObjectId": {
+              "type": "string"
+            },
+            "adminPrincipalType": {
+              "type": "string"
+            },
+            "tenantId": {
+              "type": "string"
+            },
+            "adminAuthorizedCidrs": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "minLength": 1,
+              "maxLength": 200,
+              "metadata": {
+                "description": "Externally validated, approved stable public IPv4 CIDRs. Network access is separate from Entra RBAC; AKS may also authorize its Standard load balancer outbound IP."
+              }
+            },
+            "nodeVmSize": {
+              "type": "string"
+            },
+            "nodeCount": {
+              "type": "int"
+            }
+          },
+          "resources": {
+            "vnet": {
+              "existing": true,
+              "type": "Microsoft.Network/virtualNetworks",
+              "apiVersion": "2024-05-01",
+              "name": "[parameters('vnetName')]"
+            },
+            "subnet": {
+              "existing": true,
+              "type": "Microsoft.Network/virtualNetworks/subnets",
+              "apiVersion": "2024-05-01",
+              "name": "[format('{0}/{1}', parameters('vnetName'), parameters('subnetName'))]"
+            },
+            "controlPlaneIdentity": {
+              "type": "Microsoft.ManagedIdentity/userAssignedIdentities",
+              "apiVersion": "2023-01-31",
+              "name": "[format('{0}-control', parameters('name'))]",
+              "location": "[parameters('location')]"
+            },
+            "subnetNetworkContributor": {
+              "type": "Microsoft.Authorization/roleAssignments",
+              "apiVersion": "2022-04-01",
+              "scope": "[resourceId('Microsoft.Network/virtualNetworks/subnets', parameters('vnetName'), parameters('subnetName'))]",
+              "name": "[guid(resourceId('Microsoft.Network/virtualNetworks/subnets', parameters('vnetName'), parameters('subnetName')), resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', format('{0}-control', parameters('name'))), 'network-contributor')]",
+              "properties": {
+                "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '4d97b98b-1d4f-4787-a291-c67834d212e7')]",
+                "principalId": "[reference('controlPlaneIdentity').principalId]",
+                "principalType": "ServicePrincipal"
+              },
+              "dependsOn": [
+                "controlPlaneIdentity"
+              ]
+            },
+            "cluster": {
+              "type": "Microsoft.ContainerService/managedClusters",
+              "apiVersion": "2025-09-01",
+              "name": "[parameters('name')]",
+              "location": "[parameters('location')]",
+              "sku": {
+                "name": "Base",
+                "tier": "Free"
+              },
+              "identity": {
+                "type": "UserAssigned",
+                "userAssignedIdentities": {
+                  "[format('{0}', resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', format('{0}-control', parameters('name'))))]": {}
+                }
+              },
+              "properties": {
+                "dnsPrefix": "[parameters('name')]",
+                "disableLocalAccounts": true,
+                "enableRBAC": true,
+                "aadProfile": {
+                  "managed": true,
+                  "enableAzureRBAC": true,
+                  "tenantID": "[parameters('tenantId')]"
+                },
+                "apiServerAccessProfile": {
+                  "enablePrivateCluster": false,
+                  "disableRunCommand": true,
+                  "authorizedIPRanges": "[parameters('adminAuthorizedCidrs')]"
+                },
+                "agentPoolProfiles": [
+                  {
+                    "name": "system",
+                    "mode": "System",
+                    "type": "VirtualMachineScaleSets",
+                    "osType": "Linux",
+                    "count": "[parameters('nodeCount')]",
+                    "vmSize": "[parameters('nodeVmSize')]",
+                    "vnetSubnetID": "[resourceId('Microsoft.Network/virtualNetworks/subnets', parameters('vnetName'), parameters('subnetName'))]",
+                    "maxPods": 30
+                  }
+                ],
+                "networkProfile": {
+                  "networkPlugin": "azure",
+                  "networkPluginMode": "overlay",
+                  "networkDataplane": "cilium",
+                  "loadBalancerSku": "standard",
+                  "outboundType": "loadBalancer",
+                  "loadBalancerProfile": {
+                    "managedOutboundIPs": {
+                      "count": 1
+                    }
+                  },
+                  "podCidr": "10.244.0.0/16",
+                  "serviceCidr": "10.0.0.0/16",
+                  "dnsServiceIP": "10.0.0.10"
+                },
+                "oidcIssuerProfile": {
+                  "enabled": true
+                },
+                "securityProfile": {
+                  "workloadIdentity": {
+                    "enabled": true
+                  }
+                },
+                "addonProfiles": {
+                  "azureKeyvaultSecretsProvider": {
+                    "enabled": true,
+                    "config": {
+                      "enableSecretRotation": "false"
+                    }
+                  }
+                }
+              },
+              "dependsOn": [
+                "controlPlaneIdentity",
+                "subnetNetworkContributor"
+              ]
+            },
+            "adminAccess": {
+              "type": "Microsoft.Authorization/roleAssignments",
+              "apiVersion": "2022-04-01",
+              "scope": "[resourceId('Microsoft.ContainerService/managedClusters', parameters('name'))]",
+              "name": "[guid(resourceId('Microsoft.ContainerService/managedClusters', parameters('name')), parameters('adminObjectId'), 'cluster-rbac-admin')]",
+              "properties": {
+                "principalId": "[parameters('adminObjectId')]",
+                "principalType": "[parameters('adminPrincipalType')]",
+                "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', 'b1ff04bb-8a4e-4dc4-8eb5-8693973ce19b')]"
+              },
+              "dependsOn": [
+                "cluster"
+              ]
+            },
+            "adminCredentialAccess": {
+              "type": "Microsoft.Authorization/roleAssignments",
+              "apiVersion": "2022-04-01",
+              "scope": "[resourceId('Microsoft.ContainerService/managedClusters', parameters('name'))]",
+              "name": "[guid(resourceId('Microsoft.ContainerService/managedClusters', parameters('name')), parameters('adminObjectId'), 'cluster-user')]",
+              "properties": {
+                "principalId": "[parameters('adminObjectId')]",
+                "principalType": "[parameters('adminPrincipalType')]",
+                "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '4abbcc35-e782-43d8-92c5-2d3f1bd2253f')]"
+              },
+              "dependsOn": [
+                "cluster"
+              ]
+            }
+          },
+          "outputs": {
+            "kubeletPrincipalId": {
+              "type": "string",
+              "value": "[reference('cluster').identityProfile.kubeletidentity.objectId]"
+            },
+            "oidcIssuer": {
+              "type": "string",
+              "value": "[reference('cluster').oidcIssuerProfile.issuerURL]"
+            },
+            "apiFqdn": {
+              "type": "string",
+              "value": "[reference('cluster').fqdn]"
+            }
+          }
+        }
+      },
+      "dependsOn": [
+        "network"
+      ]
+    },
+    "access": {
+      "type": "Microsoft.Resources/deployments",
+      "apiVersion": "2025-04-01",
+      "name": "access",
+      "properties": {
+        "expressionEvaluationOptions": {
+          "scope": "inner"
+        },
+        "mode": "Incremental",
+        "parameters": {
+          "location": {
+            "value": "[parameters('location')]"
+          },
+          "namePrefix": {
+            "value": "[parameters('namePrefix')]"
+          },
+          "storageName": {
+            "value": "[reference('data').outputs.storageName.value]"
+          },
+          "vaultName": {
+            "value": "[reference('data').outputs.vaultName.value]"
+          },
+          "registryName": {
+            "value": "[reference('data').outputs.registryName.value]"
+          },
+          "kubeletPrincipalId": {
+            "value": "[reference('aks').outputs.kubeletPrincipalId.value]"
+          },
+          "oidcIssuer": {
+            "value": "[reference('aks').outputs.oidcIssuer.value]"
+          },
+          "blobSubject": {
+            "value": "[format('system:serviceaccount:{0}:{1}', parameters('blobWorkloadNamespace'), parameters('blobServiceAccount'))]"
+          },
+          "vaultSubject": {
+            "value": "[format('system:serviceaccount:{0}:{1}', parameters('vaultWorkloadNamespace'), parameters('vaultServiceAccount'))]"
+          }
+        },
+        "template": {
+          "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+          "contentVersion": "1.0.0.0",
+          "metadata": {
+            "_generator": {
+              "name": "bicep",
+              "version": "0.49.2.45890",
+              "templateHash": "15377285599017347498"
+            }
+          },
+          "parameters": {
+            "location": {
+              "type": "string"
+            },
+            "namePrefix": {
+              "type": "string"
+            },
+            "storageName": {
+              "type": "string"
+            },
+            "vaultName": {
+              "type": "string"
+            },
+            "registryName": {
+              "type": "string"
+            },
+            "kubeletPrincipalId": {
+              "type": "string"
+            },
+            "oidcIssuer": {
+              "type": "string"
+            },
+            "blobSubject": {
+              "type": "string"
+            },
+            "vaultSubject": {
+              "type": "string"
+            }
+          },
+          "resources": [
+            {
+              "type": "Microsoft.ManagedIdentity/userAssignedIdentities",
+              "apiVersion": "2023-01-31",
+              "name": "[format('{0}-blob-workload', parameters('namePrefix'))]",
+              "location": "[parameters('location')]"
+            },
+            {
+              "type": "Microsoft.ManagedIdentity/userAssignedIdentities",
+              "apiVersion": "2023-01-31",
+              "name": "[format('{0}-vault-workload', parameters('namePrefix'))]",
+              "location": "[parameters('location')]"
+            },
+            {
+              "type": "Microsoft.ManagedIdentity/userAssignedIdentities/federatedIdentityCredentials",
+              "apiVersion": "2023-01-31",
+              "name": "[format('{0}/{1}', format('{0}-blob-workload', parameters('namePrefix')), 'aks')]",
+              "properties": {
+                "issuer": "[parameters('oidcIssuer')]",
+                "subject": "[parameters('blobSubject')]",
+                "audiences": [
+                  "api://AzureADTokenExchange"
+                ]
+              },
+              "dependsOn": [
+                "[resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', format('{0}-blob-workload', parameters('namePrefix')))]"
+              ]
+            },
+            {
+              "type": "Microsoft.ManagedIdentity/userAssignedIdentities/federatedIdentityCredentials",
+              "apiVersion": "2023-01-31",
+              "name": "[format('{0}/{1}', format('{0}-vault-workload', parameters('namePrefix')), 'aks')]",
+              "properties": {
+                "issuer": "[parameters('oidcIssuer')]",
+                "subject": "[parameters('vaultSubject')]",
+                "audiences": [
+                  "api://AzureADTokenExchange"
+                ]
+              },
+              "dependsOn": [
+                "[resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', format('{0}-vault-workload', parameters('namePrefix')))]"
+              ]
+            },
+            {
+              "type": "Microsoft.Authorization/roleAssignments",
+              "apiVersion": "2022-04-01",
+              "scope": "[resourceId('Microsoft.Storage/storageAccounts', parameters('storageName'))]",
+              "name": "[guid(resourceId('Microsoft.Storage/storageAccounts', parameters('storageName')), resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', format('{0}-blob-workload', parameters('namePrefix'))), 'blob-contributor')]",
+              "properties": {
+                "principalId": "[reference(resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', format('{0}-blob-workload', parameters('namePrefix'))), '2023-01-31').principalId]",
+                "principalType": "ServicePrincipal",
+                "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', 'ba92f5b4-2d11-453d-a403-e96b0029c9fe')]"
+              },
+              "dependsOn": [
+                "[resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', format('{0}-blob-workload', parameters('namePrefix')))]"
+              ]
+            },
+            {
+              "type": "Microsoft.Authorization/roleAssignments",
+              "apiVersion": "2022-04-01",
+              "scope": "[resourceId('Microsoft.KeyVault/vaults', parameters('vaultName'))]",
+              "name": "[guid(resourceId('Microsoft.KeyVault/vaults', parameters('vaultName')), resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', format('{0}-vault-workload', parameters('namePrefix'))), 'secrets-user')]",
+              "properties": {
+                "principalId": "[reference(resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', format('{0}-vault-workload', parameters('namePrefix'))), '2023-01-31').principalId]",
+                "principalType": "ServicePrincipal",
+                "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '4633458b-17de-408a-b874-0445c86b69e6')]"
+              },
+              "dependsOn": [
+                "[resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', format('{0}-vault-workload', parameters('namePrefix')))]"
+              ]
+            },
+            {
+              "type": "Microsoft.Authorization/roleAssignments",
+              "apiVersion": "2022-04-01",
+              "scope": "[resourceId('Microsoft.ContainerRegistry/registries', parameters('registryName'))]",
+              "name": "[guid(resourceId('Microsoft.ContainerRegistry/registries', parameters('registryName')), parameters('kubeletPrincipalId'), 'acr-pull')]",
+              "properties": {
+                "principalId": "[parameters('kubeletPrincipalId')]",
+                "principalType": "ServicePrincipal",
+                "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '7f951dda-4ed3-4680-a7ca-43fe172d538d')]"
+              }
+            }
+          ],
+          "outputs": {
+            "blobClientId": {
+              "type": "string",
+              "value": "[reference(resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', format('{0}-blob-workload', parameters('namePrefix'))), '2023-01-31').clientId]"
+            },
+            "vaultClientId": {
+              "type": "string",
+              "value": "[reference(resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', format('{0}-vault-workload', parameters('namePrefix'))), '2023-01-31').clientId]"
+            }
+          }
+        }
+      },
+      "dependsOn": [
+        "aks",
+        "data"
+      ]
+    },
+    "entraApps": {
+      "type": "Microsoft.Resources/deployments",
+      "apiVersion": "2025-04-01",
+      "name": "entra-app-registrations",
+      "properties": {
+        "expressionEvaluationOptions": {
+          "scope": "inner"
+        },
+        "mode": "Incremental",
+        "parameters": {
+          "entraPilotUserObjectIds": {
+            "value": "[parameters('entraPilotUserObjectIds')]"
+          },
+          "grantApiAdminConsent": {
+            "value": "[parameters('grantApiAdminConsent')]"
+          },
+          "entraAdditionalHttpsRedirectUri": {
+            "value": "[parameters('entraAdditionalHttpsRedirectUri')]"
+          }
+        },
+        "template": {
+          "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+          "languageVersion": "2.0",
+          "contentVersion": "1.0.0.0",
+          "metadata": {
+            "_generator": {
+              "name": "bicep",
+              "version": "0.49.2.45890",
+              "templateHash": "1392744211536496090"
+            }
+          },
+          "parameters": {
+            "entraPilotUserObjectIds": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "minLength": 1,
+              "metadata": {
+                "description": "Object IDs of native member users in the approved home tenant who may use the pilot. Include every approved pilot user and the initial administrator; do not include guests."
+              }
+            },
+            "grantApiAdminConsent": {
+              "type": "bool",
+              "defaultValue": false,
+              "metadata": {
+                "description": "Explicitly grant tenant-wide admin consent for only the UI application to the DeepLynx API delegated scope. Requires an appropriately authorized deployment identity. Defaults to no consent."
+              }
+            },
+            "entraAdditionalHttpsRedirectUri": {
+              "type": "string",
+              "defaultValue": "",
+              "maxLength": 2048,
+              "metadata": {
+                "description": "Optional additional exact HTTPS Auth.js callback URI for a future deployed UI. Leave empty for the localhost-only pilot."
+              }
+            },
+            "entraApiScopeValue": {
+              "type": "string",
+              "defaultValue": "DeepLynx.Access",
+              "metadata": {
+                "description": "Delegated permission value exposed by the API."
+              }
+            },
+            "entraUserRoleValue": {
+              "type": "string",
+              "defaultValue": "DeepLynx.User",
+              "metadata": {
+                "description": "User app-role value required on both the UI ID token and API access token."
+              }
+            }
+          },
+          "variables": {
+            "uiUniqueName": "deeplnx-entra-ui-pilot-v1",
+            "apiUniqueName": "deeplnx-entra-api-pilot-v1",
+            "uiPilotRedirectUri": "http://localhost:3000/api/auth/callback/microsoft-entra-id",
+            "uiRedirectUris": "[if(empty(parameters('entraAdditionalHttpsRedirectUri')), createArray(variables('uiPilotRedirectUri')), createArray(variables('uiPilotRedirectUri'), parameters('entraAdditionalHttpsRedirectUri')))]",
+            "apiScopeId": "[guid(variables('apiUniqueName'), parameters('entraApiScopeValue'))]",
+            "apiUserRoleId": "[guid(variables('apiUniqueName'), parameters('entraUserRoleValue'))]",
+            "uiUserRoleId": "[guid(variables('uiUniqueName'), parameters('entraUserRoleValue'))]",
+            "apiIdentifierUri": "[format('api://{0}/deeplnx-api-pilot-v1', tenant().tenantId)]"
+          },
+          "imports": {
+            "microsoftGraphV1": {
+              "provider": "MicrosoftGraph",
+              "version": "1.0.0"
+            }
+          },
+          "resources": {
+            "apiRegistration": {
+              "import": "microsoftGraphV1",
+              "type": "Microsoft.Graph/applications@v1.0",
+              "properties": {
+                "uniqueName": "[variables('apiUniqueName')]",
+                "displayName": "DeepLynx API (pilot)",
+                "description": "Single-tenant DeepLynx API registration for the assigned-user pilot.",
+                "signInAudience": "AzureADMyOrg",
+                "identifierUris": [
+                  "[variables('apiIdentifierUri')]"
+                ],
+                "api": {
+                  "requestedAccessTokenVersion": 2,
+                  "oauth2PermissionScopes": [
+                    {
+                      "id": "[variables('apiScopeId')]",
+                      "isEnabled": true,
+                      "type": "Admin",
+                      "value": "[parameters('entraApiScopeValue')]",
+                      "adminConsentDisplayName": "Access DeepLynx",
+                      "adminConsentDescription": "Allow the DeepLynx UI to call the DeepLynx API as the signed-in user.",
+                      "userConsentDisplayName": "Access DeepLynx",
+                      "userConsentDescription": "Allow the DeepLynx UI to call the DeepLynx API as you."
+                    }
+                  ]
+                },
+                "appRoles": [
+                  {
+                    "id": "[variables('apiUserRoleId')]",
+                    "allowedMemberTypes": [
+                      "User"
+                    ],
+                    "displayName": "DeepLynx User",
+                    "description": "Assigned users authorized to call the DeepLynx API.",
+                    "isEnabled": true,
+                    "value": "[parameters('entraUserRoleValue')]"
+                  }
+                ]
+              }
+            },
+            "uiRegistration": {
+              "import": "microsoftGraphV1",
+              "type": "Microsoft.Graph/applications@v1.0",
+              "properties": {
+                "uniqueName": "[variables('uiUniqueName')]",
+                "displayName": "DeepLynx UI (pilot)",
+                "description": "Single-tenant confidential web application registration for the assigned-user pilot.",
+                "signInAudience": "AzureADMyOrg",
+                "web": {
+                  "redirectUris": "[variables('uiRedirectUris')]",
+                  "implicitGrantSettings": {
+                    "enableAccessTokenIssuance": false,
+                    "enableIdTokenIssuance": false
+                  }
+                },
+                "requiredResourceAccess": [
+                  {
+                    "resourceAppId": "[reference('apiRegistration').appId]",
+                    "resourceAccess": [
+                      {
+                        "id": "[variables('apiScopeId')]",
+                        "type": "Scope"
+                      }
+                    ]
+                  }
+                ],
+                "appRoles": [
+                  {
+                    "id": "[variables('uiUserRoleId')]",
+                    "allowedMemberTypes": [
+                      "User"
+                    ],
+                    "displayName": "DeepLynx User",
+                    "description": "Assigned users authorized to sign in to the DeepLynx UI.",
+                    "isEnabled": true,
+                    "value": "[parameters('entraUserRoleValue')]"
+                  }
+                ]
+              },
+              "dependsOn": [
+                "apiRegistration"
+              ]
+            },
+            "apiServicePrincipal": {
+              "import": "microsoftGraphV1",
+              "type": "Microsoft.Graph/servicePrincipals@v1.0",
+              "properties": {
+                "appId": "[reference('apiRegistration').appId]",
+                "accountEnabled": true,
+                "appRoleAssignmentRequired": true
+              },
+              "dependsOn": [
+                "apiRegistration"
+              ]
+            },
+            "uiServicePrincipal": {
+              "import": "microsoftGraphV1",
+              "type": "Microsoft.Graph/servicePrincipals@v1.0",
+              "properties": {
+                "appId": "[reference('uiRegistration').appId]",
+                "accountEnabled": true,
+                "appRoleAssignmentRequired": true
+              },
+              "dependsOn": [
+                "uiRegistration"
+              ]
+            },
+            "apiUserAssignments": {
+              "copy": {
+                "name": "apiUserAssignments",
+                "count": "[length(parameters('entraPilotUserObjectIds'))]"
+              },
+              "import": "microsoftGraphV1",
+              "type": "Microsoft.Graph/appRoleAssignedTo@v1.0",
+              "properties": {
+                "appRoleId": "[variables('apiUserRoleId')]",
+                "principalId": "[parameters('entraPilotUserObjectIds')[copyIndex()]]",
+                "resourceDisplayName": "[reference('apiServicePrincipal').displayName]",
+                "resourceId": "[reference('apiServicePrincipal').id]"
+              },
+              "dependsOn": [
+                "apiServicePrincipal"
+              ]
+            },
+            "uiUserAssignments": {
+              "copy": {
+                "name": "uiUserAssignments",
+                "count": "[length(parameters('entraPilotUserObjectIds'))]"
+              },
+              "import": "microsoftGraphV1",
+              "type": "Microsoft.Graph/appRoleAssignedTo@v1.0",
+              "properties": {
+                "appRoleId": "[variables('uiUserRoleId')]",
+                "principalId": "[parameters('entraPilotUserObjectIds')[copyIndex()]]",
+                "resourceDisplayName": "[reference('uiServicePrincipal').displayName]",
+                "resourceId": "[reference('uiServicePrincipal').id]"
+              },
+              "dependsOn": [
+                "uiServicePrincipal"
+              ]
+            },
+            "uiApiAdminConsent": {
+              "condition": "[parameters('grantApiAdminConsent')]",
+              "import": "microsoftGraphV1",
+              "type": "Microsoft.Graph/oauth2PermissionGrants@v1.0",
+              "properties": {
+                "clientId": "[reference('uiServicePrincipal').id]",
+                "consentType": "AllPrincipals",
+                "resourceId": "[reference('apiServicePrincipal').id]",
+                "scope": "[parameters('entraApiScopeValue')]"
+              },
+              "dependsOn": [
+                "apiServicePrincipal",
+                "uiServicePrincipal"
+              ]
+            }
+          },
+          "outputs": {
+            "entraTenantId": {
+              "type": "string",
+              "value": "[tenant().tenantId]"
+            },
+            "entraUiClientId": {
+              "type": "string",
+              "value": "[reference('uiRegistration').appId]"
+            },
+            "entraApiClientId": {
+              "type": "string",
+              "value": "[reference('apiRegistration').appId]"
+            },
+            "entraApiAudience": {
+              "type": "string",
+              "value": "[reference('apiRegistration').appId]"
+            },
+            "entraApiScopeUri": {
+              "type": "string",
+              "value": "[format('{0}/{1}', variables('apiIdentifierUri'), parameters('entraApiScopeValue'))]"
+            },
+            "entraApiScopeValue": {
+              "type": "string",
+              "value": "[parameters('entraApiScopeValue')]"
+            },
+            "entraRequiredRole": {
+              "type": "string",
+              "value": "[parameters('entraUserRoleValue')]"
+            },
+            "entraUiRedirectUris": {
+              "type": "array",
+              "value": "[variables('uiRedirectUris')]"
+            }
+          }
+        }
+      }
+    }
+  },
+  "outputs": {
+    "clusterName": {
+      "type": "string",
+      "value": "[variables('aksName')]"
+    },
+    "clusterApiFqdn": {
+      "type": "string",
+      "value": "[reference('aks').outputs.apiFqdn.value]"
+    },
+    "registryLoginServer": {
+      "type": "string",
+      "value": "[reference('data').outputs.registryLoginServer.value]"
+    },
+    "storageBlobEndpoint": {
+      "type": "string",
+      "value": "[reference('data').outputs.storageBlobEndpoint.value]"
+    },
+    "vaultUri": {
+      "type": "string",
+      "value": "[reference('data').outputs.vaultUri.value]"
+    },
+    "postgresFqdn": {
+      "type": "string",
+      "value": "[reference('data').outputs.postgresFqdn.value]"
+    },
+    "blobWorkloadClientId": {
+      "type": "string",
+      "value": "[reference('access').outputs.blobClientId.value]"
+    },
+    "vaultWorkloadClientId": {
+      "type": "string",
+      "value": "[reference('access').outputs.vaultClientId.value]"
+    },
+    "workloadIdentityIssuer": {
+      "type": "string",
+      "value": "[reference('aks').outputs.oidcIssuer.value]"
+    },
+    "entraTenantId": {
+      "type": "string",
+      "value": "[reference('entraApps').outputs.entraTenantId.value]"
+    },
+    "entraUiClientId": {
+      "type": "string",
+      "value": "[reference('entraApps').outputs.entraUiClientId.value]"
+    },
+    "entraApiClientId": {
+      "type": "string",
+      "value": "[reference('entraApps').outputs.entraApiClientId.value]"
+    },
+    "entraApiAudience": {
+      "type": "string",
+      "value": "[reference('entraApps').outputs.entraApiAudience.value]"
+    },
+    "entraApiScopeUri": {
+      "type": "string",
+      "value": "[reference('entraApps').outputs.entraApiScopeUri.value]"
+    },
+    "entraApiScopeValue": {
+      "type": "string",
+      "value": "[reference('entraApps').outputs.entraApiScopeValue.value]"
+    },
+    "entraRequiredRole": {
+      "type": "string",
+      "value": "[reference('entraApps').outputs.entraRequiredRole.value]"
+    },
+    "entraUiRedirectUris": {
+      "type": "array",
+      "value": "[reference('entraApps').outputs.entraUiRedirectUris.value]"
+    }
+  }
+}

@@ -11,6 +11,8 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Hosting;
+using System.Collections.Concurrent;
 using Microsoft.IdentityModel.Protocols;
 using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 using Microsoft.IdentityModel.Tokens;
@@ -20,19 +22,24 @@ namespace deeplynx.helpers;
 
 public class NexusAuthenticationMiddleware : JwtBearerHandler
 {
+    public const string ApiTokenAuthenticationType = "DeepLynx.ApiToken";
     private static IConfigurationManager<OpenIdConnectConfiguration>? _configManager;
     private static readonly object _configManagerLock = new();
+    private static readonly ConcurrentDictionary<string, IConfigurationManager<OpenIdConnectConfiguration>> EntraConfigManagers = new();
     private readonly IServiceScopeFactory _serviceScopeFactory;
+    private readonly IHostEnvironment _environment;
     private static readonly TimeSpan LastLoginUpdateInterval = TimeSpan.FromMinutes(5);
 
     public NexusAuthenticationMiddleware(
         IOptionsMonitor<JwtBearerOptions> options,
         ILoggerFactory logger,
         UrlEncoder encoder,
-        IServiceScopeFactory serviceScopeFactory)
+        IServiceScopeFactory serviceScopeFactory,
+        IHostEnvironment environment)
         : base(options, logger, encoder)
     {
         _serviceScopeFactory = serviceScopeFactory;
+        _environment = environment;
     }
 
     protected override async Task<AuthenticateResult> HandleAuthenticateAsync()
@@ -40,6 +47,7 @@ public class NexusAuthenticationMiddleware : JwtBearerHandler
         // Extract token
         var token = ExtractToken(Request);
         var disableAuth = Environment.GetEnvironmentVariable("DISABLE_BACKEND_AUTHENTICATION");
+        LocalAuthenticationPolicy.Validate(disableAuth == "true", _environment.EnvironmentName);
 
         // If local bypass is enabled, try to use the token but fall back to superuser on any issues
         if (disableAuth == "true")
@@ -208,10 +216,10 @@ public class NexusAuthenticationMiddleware : JwtBearerHandler
                 }
             }
 
-            var claimsIdentity = new ClaimsIdentity(jwtToken.Claims, Scheme.Name);
+            var claimsIdentity = new ClaimsIdentity(jwtToken.Claims, ApiTokenAuthenticationType);
             var principal = new ClaimsPrincipal(claimsIdentity);
 
-            await EnsureUserExistsAsync(principal);
+            await EnsureUserExistsAsync(principal, preserveEntraIdentity: true);
 
             var ticket = new AuthenticationTicket(principal, Scheme.Name);
             Log.Information("HS256 token validated successfully");
@@ -229,6 +237,16 @@ public class NexusAuthenticationMiddleware : JwtBearerHandler
         var issuer = jwtToken.Issuer;
         var configuredOktaIssuer = Environment.GetEnvironmentVariable("JWT_ISSUER");
 
+        // Microsoft tokens must never fall through to the legacy Okta validation policy.
+        var entra = EntraAuthenticationSettings.FromEnvironment();
+        if (entra != null && issuer.Equals(entra.Issuer, StringComparison.Ordinal))
+            return await HandleEntraToken(token, entra);
+        if (Uri.TryCreate(issuer, UriKind.Absolute, out var issuerUri) &&
+            (issuerUri.Host.Equals("login.microsoftonline.com", StringComparison.OrdinalIgnoreCase) ||
+             issuerUri.Host.Equals("login.microsoftonline.us", StringComparison.OrdinalIgnoreCase) ||
+             issuerUri.Host.Equals("sts.windows.net", StringComparison.OrdinalIgnoreCase)))
+            return AuthenticateResult.Fail("Entra issuer is not enabled for this home tenant");
+
         // Route based on issuer
         // Check if it's Okta by comparing to configured issuer
         if (!string.IsNullOrEmpty(configuredOktaIssuer) &&
@@ -236,14 +254,6 @@ public class NexusAuthenticationMiddleware : JwtBearerHandler
         {
             Log.Information("Detected Okta token");
             return await HandleOktaToken(token);
-        }
-
-        // Check if it's Entra (Microsoft)
-        if (issuer.Contains("login.microsoftonline.com", StringComparison.OrdinalIgnoreCase) ||
-            issuer.Contains("login.microsoftonline.us", StringComparison.OrdinalIgnoreCase))
-        {
-            Log.Information("Detected Entra token");
-            return await HandleEntraToken(token, jwtToken);
         }
 
         Log.Warning($"Unsupported RS256 issuer: {issuer}");
@@ -304,39 +314,27 @@ public class NexusAuthenticationMiddleware : JwtBearerHandler
         }
     }
 
-    private async Task<AuthenticateResult> HandleEntraToken(string token, JwtSecurityToken jwtToken)
+    private async Task<AuthenticateResult> HandleEntraToken(string token, EntraAuthenticationSettings settings)
     {
         try
         {
-            var issuer = jwtToken.Issuer;
-            var metadataAddress = $"{issuer.TrimEnd('/')}/.well-known/openid-configuration";
-
-            Log.Information("Validating Entra token from issuer: {Issuer}", issuer);
-
-            // Create config manager dynamically per issuer (safer for multi-tenant)
-            var configManager = new ConfigurationManager<OpenIdConnectConfiguration>(
-                metadataAddress,
-                new OpenIdConnectConfigurationRetriever());
-
+            var configManager = EntraConfigManagers.GetOrAdd(settings.MetadataAddress, address =>
+                new ConfigurationManager<OpenIdConnectConfiguration>(address,
+                    new OpenIdConnectConfigurationRetriever()));
             var oidcConfig = await configManager.GetConfigurationAsync(CancellationToken.None);
-
-            var tokenHandler = new JwtSecurityTokenHandler();
-            var validationParameters = new TokenValidationParameters
+            ClaimsPrincipal principal;
+            try
             {
-                ValidIssuer = issuer,
-                ValidateIssuer = true,
-                ValidateAudience = false, // Skip audience validation - token is from MCP Client
-                ValidateLifetime = true,
-                ClockSkew = TimeSpan.FromMinutes(2),
-                ValidateIssuerSigningKey = true,
-                IssuerSigningKeys = oidcConfig.SigningKeys,
-                RequireSignedTokens = true,
-                ValidAlgorithms = new[] { SecurityAlgorithms.RsaSha256 }
-            };
-
-            var principal = tokenHandler.ValidateToken(token, validationParameters, out var validatedToken);
-
-            await EnsureUserExistsAsync(principal);
+                principal = EntraTokenValidator.Validate(token, settings, oidcConfig.SigningKeys);
+            }
+            catch (SecurityTokenSignatureKeyNotFoundException)
+            {
+                configManager.RequestRefresh();
+                throw;
+            }
+            using var scope = _serviceScopeFactory.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<DeeplynxContext>();
+            await EntraUserProvisioner.EnsureUserAsync(db, principal, settings);
 
             var ticket = new AuthenticationTicket(principal, Scheme.Name);
             Log.Information("Entra token validated successfully");
@@ -412,7 +410,7 @@ public class NexusAuthenticationMiddleware : JwtBearerHandler
         return apiKey?.Secret;
     }
 
-    private async Task EnsureUserExistsAsync(ClaimsPrincipal principal)
+    private async Task EnsureUserExistsAsync(ClaimsPrincipal principal, bool preserveEntraIdentity = false)
     {
         try
         {
@@ -446,6 +444,12 @@ public class NexusAuthenticationMiddleware : JwtBearerHandler
 
             if (existingUser != null)
             {
+                if (existingUser.SsoId?.StartsWith("entra:", StringComparison.Ordinal) == true)
+                {
+                    if (preserveEntraIdentity)
+                        return; // A validated API token already proved ownership of this user's API key.
+                    throw new SecurityTokenValidationException("Email belongs to a different identity provider");
+                }
                 var userChanged = false;
 
                 // Update if admin needs to be set or if SSO ID is improperly configured
@@ -528,6 +532,10 @@ public class NexusAuthenticationMiddleware : JwtBearerHandler
                     await dbContext.SaveChangesAsync();
                 }
             }
+        }
+        catch (SecurityTokenValidationException)
+        {
+            throw;
         }
         catch (Exception ex)
         {

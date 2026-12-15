@@ -27,6 +27,13 @@ Built containers must always be rebuilt after code changes, including pulled cod
 docker compose up --build
 ```
 
+### Public API Image Package Restore
+
+`Dockerfiles/server/Dockerfile.public` restores NuGet packages through
+`https://packagefeedproxy.microsoft.io/nuget/v3/index.json`. Docker builds do not
+inherit the host machine's NuGet sources. The build and publish steps reuse the
+explicit restore with `--no-restore` so they do not contact the default NuGet feed.
+
 ### Selecting the UI API Version
 
 Docker Compose reads `NEXT_PUBLIC_API_VERSION` from the shell or the root
@@ -81,6 +88,13 @@ The values need to point at the same database. If you change the credentials, ma
 | User     | `POSTGRES_USER`                                     | `PG_USER`                                              |
 | Password | `POSTGRES_PASSWORD`                                 | `PG_PASSWORD`                                          |
 | Database | `POSTGRES_DB_NAME`                                  | `PG_DBNAME`                                            |
+
+For the Nexus server, set `POSTGRES_SSL_MODE=VerifyFull` to require TLS and
+verify the server certificate and hostname. The host must match the certificate
+and the server's certificate authority must be trusted by the container. This
+setting applies when the `POSTGRES_*` connection variables above are used; a
+fallback `ConnectionStrings:DefaultConnection` must specify its own SSL mode.
+Insight uses separate connection settings.
 
 ### Developing Insight
 

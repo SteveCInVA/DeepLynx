@@ -73,11 +73,10 @@ public class MaintenanceBusiness : IMaintenanceBusiness
             throw new InvalidOperationException("Target Azure object storage configuration is missing.");
 
         var azureConfig = targetStorage.Config.AzureObjectConfig;
-        if (string.IsNullOrWhiteSpace(azureConfig.AzureConnectionString) ||
-            string.IsNullOrWhiteSpace(azureConfig.AzureContainerName))
-            throw new InvalidOperationException("Target Azure connection string or container name is missing.");
+        if (string.IsNullOrWhiteSpace(azureConfig.AzureContainerName))
+            throw new InvalidOperationException("Target Azure container name is missing.");
 
-        var container = new BlobContainerClient(azureConfig.AzureConnectionString, azureConfig.AzureContainerName);
+        var container = AzureBlobClientFactory.CreateContainerClient(azureConfig);
         if (!request.DryRun)
             await container.CreateIfNotExistsAsync(cancellationToken: cancellationToken);
 

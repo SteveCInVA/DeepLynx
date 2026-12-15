@@ -33,7 +33,8 @@ public interface IFileBusiness
         string containerName,
         string? connectionString,
         bool isDefault = false,
-        bool existingContainer = false);
+        bool existingContainer = false,
+        AzureObjectConfigDto? azureConfig = null);
 
     Task<bool> DeleteFile(RecordResponseDto record, ObjectStorageConfigDto objectStorageConfig);
 

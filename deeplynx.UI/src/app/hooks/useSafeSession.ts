@@ -8,6 +8,7 @@ import { getLocalDevUser } from "@/app/lib/client_service/user_services.client";
 
 export function useSafeSession() {
   const isAuthDisabled =
+    (process.env.NODE_ENV === "development" || process.env.NODE_ENV === "test") &&
     process.env.NEXT_PUBLIC_DISABLE_FRONTEND_AUTHENTICATION === "true";
 
   // Always call useSession (required by Rules of Hooks)

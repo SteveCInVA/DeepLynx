@@ -45,6 +45,7 @@ async function getSessionOnce(): Promise<Session | null> {
 api.interceptors.request.use(async (config) => {
   // Skip auth header if frontend authentication is disabled
   const isAuthDisabled =
+    (process.env.NODE_ENV === "development" || process.env.NODE_ENV === "test") &&
     process.env.NEXT_PUBLIC_DISABLE_FRONTEND_AUTHENTICATION === "true";
 
   if (isAuthDisabled) {

@@ -195,6 +195,14 @@ public class ProjectBusiness : IProjectBusiness
     {
         ValidationHelper.ValidateModel(dto);
 
+        var organization = await _context.Organizations
+            .Where(org => org.Id == organizationId)
+            .Select(org => new { org.Id, org.CreateContainerPerProject, org.DefaultObjectStorageId })
+            .FirstOrDefaultAsync() ?? throw new Exception("Organization not found.");
+
+        if (organization.CreateContainerPerProject && organization.DefaultObjectStorageId > 0)
+            await _objectStorageBusiness.EnsureAzureStorageEnabled(organizationId, organization.DefaultObjectStorageId);
+
         var project = new Project
         {
             Name = dto.Name,
@@ -228,11 +236,6 @@ public class ProjectBusiness : IProjectBusiness
             DefaultObjectStorageId = project.DefaultObjectStorageId
         };
 
-        var organization = await _context.Organizations
-            .Where(org => org.Id == organizationId)
-            .Select(org => new { org.Id, org.CreateContainerPerProject })
-            .FirstOrDefaultAsync() ?? throw new Exception("Organization not found.");
-
         if (organization.CreateContainerPerProject)
         {
             string containerName = ContainerName.UniqueContainerNameFromString(dto.Name);
@@ -242,13 +245,14 @@ public class ProjectBusiness : IProjectBusiness
                 containerName: containerName,
                 connectionString: null,
                 isDefault: true,
-                existingContainer: true);
+                existingContainer: false);
 
             var objectStorageResponse = await _objectStorageBusiness.CreateObjectStorage(
                 currentUserId: userId,
                 organizationId: organizationId,
                 projectId: projectId,
-                dto: newObjectStorageDto);
+                dto: newObjectStorageDto,
+                createContainer: false);
 
             projectResponseDto.AssociatedObjectStorage = new ObjectStorageResponseDto
             {
@@ -324,9 +328,6 @@ public class ProjectBusiness : IProjectBusiness
         {
             var azureConfig = objectStorage.Config.AzureObjectConfig;
 
-            if (string.IsNullOrWhiteSpace(azureConfig.AzureConnectionString))
-                throw new ArgumentException("Azure connection string is null or empty.");
-
             if (string.IsNullOrWhiteSpace(azureConfig.AzureContainerName))
                 throw new ArgumentException("Azure container name is null or empty.");
 
@@ -347,7 +348,7 @@ public class ProjectBusiness : IProjectBusiness
 
             var filePath = $"{logosFolderPath}/{fileName}";
 
-            var containerClient = new BlobContainerClient(azureConfig.AzureConnectionString, azureConfig.AzureContainerName);
+            var containerClient = AzureBlobClientFactory.CreateContainerClient(azureConfig);
             await containerClient.CreateIfNotExistsAsync();
 
             var blobClient = containerClient.GetBlobClient(filePath);
@@ -458,9 +459,6 @@ public class ProjectBusiness : IProjectBusiness
         {
             var azureConfig = objectStorage.Config.AzureObjectConfig;
 
-            if (string.IsNullOrWhiteSpace(azureConfig.AzureConnectionString))
-                throw new ArgumentException("Azure connection string is null or empty.");
-
             if (string.IsNullOrWhiteSpace(azureConfig.AzureContainerName))
                 throw new ArgumentException("Azure container name is null or empty.");
 
@@ -470,7 +468,7 @@ public class ProjectBusiness : IProjectBusiness
                 ? $"organization_{organizationId}/project_{projectId}/logos"
                 : $"{baseFilePath.TrimEnd('/')}/project_{projectId}/logos";
 
-            var containerClient = new BlobContainerClient(azureConfig.AzureConnectionString, azureConfig.AzureContainerName);
+            var containerClient = AzureBlobClientFactory.CreateContainerClient(azureConfig);
 
             var metadataBlobClient = containerClient.GetBlobClient($"{logosFolderPath}/active_logo.txt");
 
@@ -582,9 +580,6 @@ public class ProjectBusiness : IProjectBusiness
         {
             var azureConfig = objectStorage.Config.AzureObjectConfig;
 
-            if (string.IsNullOrWhiteSpace(azureConfig.AzureConnectionString))
-                throw new ArgumentException("Azure connection string is null or empty.");
-
             if (string.IsNullOrWhiteSpace(azureConfig.AzureContainerName))
                 throw new ArgumentException("Azure container name is null or empty.");
 
@@ -594,7 +589,7 @@ public class ProjectBusiness : IProjectBusiness
                 ? $"organization_{organizationId}/project_{projectId}/logos"
                 : $"{baseFilePath.TrimEnd('/')}/project_{projectId}/logos";
 
-            var containerClient = new BlobContainerClient(azureConfig.AzureConnectionString, azureConfig.AzureContainerName);
+            var containerClient = AzureBlobClientFactory.CreateContainerClient(azureConfig);
 
             var metadataBlobClient = containerClient.GetBlobClient($"{logosFolderPath}/active_logo.txt");
 

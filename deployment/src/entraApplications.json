@@ -1,0 +1,261 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+  "languageVersion": "2.0",
+  "contentVersion": "1.0.0.0",
+  "metadata": {
+    "_generator": {
+      "name": "bicep",
+      "version": "0.49.2.45890",
+      "templateHash": "1392744211536496090"
+    }
+  },
+  "parameters": {
+    "entraPilotUserObjectIds": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "minLength": 1,
+      "metadata": {
+        "description": "Object IDs of native member users in the approved home tenant who may use the pilot. Include every approved pilot user and the initial administrator; do not include guests."
+      }
+    },
+    "grantApiAdminConsent": {
+      "type": "bool",
+      "defaultValue": false,
+      "metadata": {
+        "description": "Explicitly grant tenant-wide admin consent for only the UI application to the DeepLynx API delegated scope. Requires an appropriately authorized deployment identity. Defaults to no consent."
+      }
+    },
+    "entraAdditionalHttpsRedirectUri": {
+      "type": "string",
+      "defaultValue": "",
+      "maxLength": 2048,
+      "metadata": {
+        "description": "Optional additional exact HTTPS Auth.js callback URI for a future deployed UI. Leave empty for the localhost-only pilot."
+      }
+    },
+    "entraApiScopeValue": {
+      "type": "string",
+      "defaultValue": "DeepLynx.Access",
+      "metadata": {
+        "description": "Delegated permission value exposed by the API."
+      }
+    },
+    "entraUserRoleValue": {
+      "type": "string",
+      "defaultValue": "DeepLynx.User",
+      "metadata": {
+        "description": "User app-role value required on both the UI ID token and API access token."
+      }
+    }
+  },
+  "variables": {
+    "uiUniqueName": "deeplnx-entra-ui-pilot-v1",
+    "apiUniqueName": "deeplnx-entra-api-pilot-v1",
+    "uiPilotRedirectUri": "http://localhost:3000/api/auth/callback/microsoft-entra-id",
+    "uiRedirectUris": "[if(empty(parameters('entraAdditionalHttpsRedirectUri')), createArray(variables('uiPilotRedirectUri')), createArray(variables('uiPilotRedirectUri'), parameters('entraAdditionalHttpsRedirectUri')))]",
+    "apiScopeId": "[guid(variables('apiUniqueName'), parameters('entraApiScopeValue'))]",
+    "apiUserRoleId": "[guid(variables('apiUniqueName'), parameters('entraUserRoleValue'))]",
+    "uiUserRoleId": "[guid(variables('uiUniqueName'), parameters('entraUserRoleValue'))]",
+    "apiIdentifierUri": "[format('api://{0}/deeplnx-api-pilot-v1', tenant().tenantId)]"
+  },
+  "imports": {
+    "microsoftGraphV1": {
+      "provider": "MicrosoftGraph",
+      "version": "1.0.0"
+    }
+  },
+  "resources": {
+    "apiRegistration": {
+      "import": "microsoftGraphV1",
+      "type": "Microsoft.Graph/applications@v1.0",
+      "properties": {
+        "uniqueName": "[variables('apiUniqueName')]",
+        "displayName": "DeepLynx API (pilot)",
+        "description": "Single-tenant DeepLynx API registration for the assigned-user pilot.",
+        "signInAudience": "AzureADMyOrg",
+        "identifierUris": [
+          "[variables('apiIdentifierUri')]"
+        ],
+        "api": {
+          "requestedAccessTokenVersion": 2,
+          "oauth2PermissionScopes": [
+            {
+              "id": "[variables('apiScopeId')]",
+              "isEnabled": true,
+              "type": "Admin",
+              "value": "[parameters('entraApiScopeValue')]",
+              "adminConsentDisplayName": "Access DeepLynx",
+              "adminConsentDescription": "Allow the DeepLynx UI to call the DeepLynx API as the signed-in user.",
+              "userConsentDisplayName": "Access DeepLynx",
+              "userConsentDescription": "Allow the DeepLynx UI to call the DeepLynx API as you."
+            }
+          ]
+        },
+        "appRoles": [
+          {
+            "id": "[variables('apiUserRoleId')]",
+            "allowedMemberTypes": [
+              "User"
+            ],
+            "displayName": "DeepLynx User",
+            "description": "Assigned users authorized to call the DeepLynx API.",
+            "isEnabled": true,
+            "value": "[parameters('entraUserRoleValue')]"
+          }
+        ]
+      }
+    },
+    "uiRegistration": {
+      "import": "microsoftGraphV1",
+      "type": "Microsoft.Graph/applications@v1.0",
+      "properties": {
+        "uniqueName": "[variables('uiUniqueName')]",
+        "displayName": "DeepLynx UI (pilot)",
+        "description": "Single-tenant confidential web application registration for the assigned-user pilot.",
+        "signInAudience": "AzureADMyOrg",
+        "web": {
+          "redirectUris": "[variables('uiRedirectUris')]",
+          "implicitGrantSettings": {
+            "enableAccessTokenIssuance": false,
+            "enableIdTokenIssuance": false
+          }
+        },
+        "requiredResourceAccess": [
+          {
+            "resourceAppId": "[reference('apiRegistration').appId]",
+            "resourceAccess": [
+              {
+                "id": "[variables('apiScopeId')]",
+                "type": "Scope"
+              }
+            ]
+          }
+        ],
+        "appRoles": [
+          {
+            "id": "[variables('uiUserRoleId')]",
+            "allowedMemberTypes": [
+              "User"
+            ],
+            "displayName": "DeepLynx User",
+            "description": "Assigned users authorized to sign in to the DeepLynx UI.",
+            "isEnabled": true,
+            "value": "[parameters('entraUserRoleValue')]"
+          }
+        ]
+      },
+      "dependsOn": [
+        "apiRegistration"
+      ]
+    },
+    "apiServicePrincipal": {
+      "import": "microsoftGraphV1",
+      "type": "Microsoft.Graph/servicePrincipals@v1.0",
+      "properties": {
+        "appId": "[reference('apiRegistration').appId]",
+        "accountEnabled": true,
+        "appRoleAssignmentRequired": true
+      },
+      "dependsOn": [
+        "apiRegistration"
+      ]
+    },
+    "uiServicePrincipal": {
+      "import": "microsoftGraphV1",
+      "type": "Microsoft.Graph/servicePrincipals@v1.0",
+      "properties": {
+        "appId": "[reference('uiRegistration').appId]",
+        "accountEnabled": true,
+        "appRoleAssignmentRequired": true
+      },
+      "dependsOn": [
+        "uiRegistration"
+      ]
+    },
+    "apiUserAssignments": {
+      "copy": {
+        "name": "apiUserAssignments",
+        "count": "[length(parameters('entraPilotUserObjectIds'))]"
+      },
+      "import": "microsoftGraphV1",
+      "type": "Microsoft.Graph/appRoleAssignedTo@v1.0",
+      "properties": {
+        "appRoleId": "[variables('apiUserRoleId')]",
+        "principalId": "[parameters('entraPilotUserObjectIds')[copyIndex()]]",
+        "resourceDisplayName": "[reference('apiServicePrincipal').displayName]",
+        "resourceId": "[reference('apiServicePrincipal').id]"
+      },
+      "dependsOn": [
+        "apiServicePrincipal"
+      ]
+    },
+    "uiUserAssignments": {
+      "copy": {
+        "name": "uiUserAssignments",
+        "count": "[length(parameters('entraPilotUserObjectIds'))]"
+      },
+      "import": "microsoftGraphV1",
+      "type": "Microsoft.Graph/appRoleAssignedTo@v1.0",
+      "properties": {
+        "appRoleId": "[variables('uiUserRoleId')]",
+        "principalId": "[parameters('entraPilotUserObjectIds')[copyIndex()]]",
+        "resourceDisplayName": "[reference('uiServicePrincipal').displayName]",
+        "resourceId": "[reference('uiServicePrincipal').id]"
+      },
+      "dependsOn": [
+        "uiServicePrincipal"
+      ]
+    },
+    "uiApiAdminConsent": {
+      "condition": "[parameters('grantApiAdminConsent')]",
+      "import": "microsoftGraphV1",
+      "type": "Microsoft.Graph/oauth2PermissionGrants@v1.0",
+      "properties": {
+        "clientId": "[reference('uiServicePrincipal').id]",
+        "consentType": "AllPrincipals",
+        "resourceId": "[reference('apiServicePrincipal').id]",
+        "scope": "[parameters('entraApiScopeValue')]"
+      },
+      "dependsOn": [
+        "apiServicePrincipal",
+        "uiServicePrincipal"
+      ]
+    }
+  },
+  "outputs": {
+    "entraTenantId": {
+      "type": "string",
+      "value": "[tenant().tenantId]"
+    },
+    "entraUiClientId": {
+      "type": "string",
+      "value": "[reference('uiRegistration').appId]"
+    },
+    "entraApiClientId": {
+      "type": "string",
+      "value": "[reference('apiRegistration').appId]"
+    },
+    "entraApiAudience": {
+      "type": "string",
+      "value": "[reference('apiRegistration').appId]"
+    },
+    "entraApiScopeUri": {
+      "type": "string",
+      "value": "[format('{0}/{1}', variables('apiIdentifierUri'), parameters('entraApiScopeValue'))]"
+    },
+    "entraApiScopeValue": {
+      "type": "string",
+      "value": "[parameters('entraApiScopeValue')]"
+    },
+    "entraRequiredRole": {
+      "type": "string",
+      "value": "[parameters('entraUserRoleValue')]"
+    },
+    "entraUiRedirectUris": {
+      "type": "array",
+      "value": "[variables('uiRedirectUris')]"
+    }
+  }
+}

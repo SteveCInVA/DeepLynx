@@ -108,6 +108,8 @@ try
         var secret = Environment.GetEnvironmentVariable("JWT_SECRET_KEY");
         var audience = Environment.GetEnvironmentVariable("JWT_AUDIENCE");
         var localDevelopment = Environment.GetEnvironmentVariable("DISABLE_BACKEND_AUTHENTICATION");
+        LocalAuthenticationPolicy.Validate(localDevelopment == "true", builder.Environment.EnvironmentName);
+        _ = EntraAuthenticationSettings.FromEnvironment();
 
         if (string.IsNullOrWhiteSpace(issuer))
             throw new InvalidOperationException("JWT_ISSUER not configured");

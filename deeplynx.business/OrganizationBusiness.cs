@@ -185,6 +185,7 @@ public class OrganizationBusiness : IOrganizationBusiness
         bool isDefault = false)
     {
         ValidationHelper.ValidateModel(dto);
+        var defaultStorageConfig = GetDefaultStorageConfiguration();
         var organization = new Organization
         {
             Name = dto.Name,
@@ -214,7 +215,7 @@ public class OrganizationBusiness : IOrganizationBusiness
 
         if (isDefault) await MakePreviousDefaultsFalse(organization.Id);
 
-        await SetOrganizationDefaults(currentUserId, organization.Id);
+        await SetOrganizationDefaults(currentUserId, organization.Id, defaultStorageConfig);
 
         // Log create Organization event
         await _eventBusiness.CreateEvent(
@@ -584,9 +585,6 @@ public class OrganizationBusiness : IOrganizationBusiness
             if (azureConfig == null)
                 throw new ArgumentException("Azure Object Storage configuration is missing.");
 
-            if (string.IsNullOrWhiteSpace(azureConfig.AzureConnectionString))
-                throw new ArgumentException("Azure connection string is null or empty.");
-
             if (string.IsNullOrWhiteSpace(azureConfig.AzureContainerName))
                 throw new ArgumentException("Azure container name is null or empty.");
 
@@ -596,7 +594,7 @@ public class OrganizationBusiness : IOrganizationBusiness
                 ? $"organization_{organizationId}/logos"
                 : $"{baseFilePath.TrimEnd('/')}/logos";
 
-            var containerClient = new BlobContainerClient(azureConfig.AzureConnectionString, azureConfig.AzureContainerName);
+            var containerClient = AzureBlobClientFactory.CreateContainerClient(azureConfig);
 
             var metadataBlobClient = containerClient.GetBlobClient($"{logosFolderPath}/active_logo.txt");
 
@@ -664,9 +662,6 @@ public class OrganizationBusiness : IOrganizationBusiness
         {
             var azureConfig = objectStorage.Config.AzureObjectConfig;
 
-            if (string.IsNullOrWhiteSpace(azureConfig.AzureConnectionString))
-                throw new ArgumentException("Azure connection string is null or empty.");
-
             if (string.IsNullOrWhiteSpace(azureConfig.AzureContainerName))
                 throw new ArgumentException("Azure container name is null or empty.");
 
@@ -689,7 +684,7 @@ public class OrganizationBusiness : IOrganizationBusiness
                 ? $"organization_{organizationId}/logos/{fileName2}"
                 : $"{baseFilePath.TrimEnd('/')}/logos/{fileName2}";
 
-            var containerClient = new BlobContainerClient(azureConfig.AzureConnectionString, azureConfig.AzureContainerName);
+            var containerClient = AzureBlobClientFactory.CreateContainerClient(azureConfig);
             await containerClient.CreateIfNotExistsAsync();
 
             var blobClient = containerClient.GetBlobClient(filePath);
@@ -835,9 +830,6 @@ public class OrganizationBusiness : IOrganizationBusiness
             if (azureConfig == null)
                 throw new Exception("Azure Object Storage configuration is missing.");
 
-            if (string.IsNullOrWhiteSpace(azureConfig.AzureConnectionString))
-                throw new ArgumentException("Azure connection string is null or empty.");
-
             if (string.IsNullOrWhiteSpace(azureConfig.AzureContainerName))
                 throw new ArgumentException("Azure container name is null or empty.");
 
@@ -847,7 +839,7 @@ public class OrganizationBusiness : IOrganizationBusiness
                 ? $"organization_{organizationId}/logos"
                 : $"{baseFilePath.TrimEnd('/')}/logos";
 
-            var containerClient = new BlobContainerClient(azureConfig.AzureConnectionString, azureConfig.AzureContainerName);
+            var containerClient = AzureBlobClientFactory.CreateContainerClient(azureConfig);
 
             var metadataBlobClient = containerClient.GetBlobClient($"{logosFolderPath}/active_logo.txt");
 
@@ -976,7 +968,7 @@ public class OrganizationBusiness : IOrganizationBusiness
         await _context.SaveChangesAsync();
     }
 
-    private async Task SetOrganizationDefaults(long currentUserId, long organizationId)
+    private static ObjectStorageConfigDto GetDefaultStorageConfiguration()
     {
         // ===============================
         // CREATE DEFAULT OBJECT STORAGE
@@ -997,8 +989,7 @@ public class OrganizationBusiness : IOrganizationBusiness
         else if (defaultObjectStorageMethod == "azure_object")
         {
             var azureConnectionString = Environment.GetEnvironmentVariable("AZURE_OBJECT_CONNECTION_STRING");
-            if (string.IsNullOrWhiteSpace(azureConnectionString))
-                throw new ArgumentException("AZURE_OBJECT_CONNECTION_STRING is null or white space, please check your environment variables.");
+            var authenticationMode = Environment.GetEnvironmentVariable("AZURE_BLOB_AUTH_MODE");
 
             var azureContainerName = Environment.GetEnvironmentVariable("AZURE_CONTAINER_NAME");
             if (string.IsNullOrWhiteSpace(azureContainerName))
@@ -1007,8 +998,12 @@ public class OrganizationBusiness : IOrganizationBusiness
             configDto.AzureObjectConfig = new AzureObjectConfigDto()
             {
                 AzureConnectionString = azureConnectionString,
+                AuthenticationMode = authenticationMode,
                 AzureContainerName = azureContainerName
             };
+            AzureBlobClientFactory.EnsureEnabled(configDto.AzureObjectConfig);
+            AzureBlobClientFactory.ValidateConfiguration(configDto.AzureObjectConfig,
+                Environment.GetEnvironmentVariable(AzureBlobClientFactory.EndpointEnvironmentVariable));
         }
         else if (defaultObjectStorageMethod == "aws_s3")
         {
@@ -1024,7 +1019,11 @@ public class OrganizationBusiness : IOrganizationBusiness
             throw new NullReferenceException(
                 "Unknown object storage method, make sure your environment variables are correctly set");
         }
+        return configDto;
+    }
 
+    private async Task SetOrganizationDefaults(long currentUserId, long organizationId, ObjectStorageConfigDto configDto)
+    {
         var objectStorageRequestDto = new CreateObjectStorageRequestDto
         {
             Name = "Instance Default",

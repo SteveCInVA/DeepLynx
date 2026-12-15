@@ -1029,6 +1029,98 @@ public class ObjectStorageBusinessTests : IntegrationTestBase
 
     #endregion
 
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public async Task CreateObjectStorage_SavesTheContainerNameUsedForCreation(bool workload, bool projectScoped)
+    {
+        var oldEndpoint = Environment.GetEnvironmentVariable(AzureBlobClientFactory.EndpointEnvironmentVariable);
+        Environment.SetEnvironmentVariable(AzureBlobClientFactory.EndpointEnvironmentVariable,
+            "https://account.blob.core.windows.net");
+        try
+        {
+            var fileBusiness = new Mock<IFileBusiness>();
+            var createdNames = new List<string>();
+            var storageName = $"container-test-{Guid.NewGuid():N}";
+            fileBusiness
+                .Setup(x => x.CreateContainer(organizationId, It.IsAny<string>(), It.IsAny<string?>(),
+                    false, false, It.IsAny<AzureObjectConfigDto?>()))
+                .Returns((long _, string name, string? _, bool _, bool _, AzureObjectConfigDto? config) =>
+                {
+                    var stored = Assert.Single(Context.ObjectStorages.Local.Where(x => x.Name == storageName));
+                    var savedConfig = _encryptionHelper.DeserializeAndDecrypt<ObjectStorageConfigDto>(stored.ConfigEncrypted);
+                    Assert.Equal(name, savedConfig.AzureObjectConfig!.AzureContainerName);
+                    Assert.Equal(name, config!.AzureContainerName);
+                    createdNames.Add(name);
+                    return Task.FromResult(new CreateObjectStorageRequestDto());
+                });
+            var business = new ObjectStorageBusiness(Context, _encryptionHelper, fileBusiness.Object);
+            var count = workload || !projectScoped ? 2 : 1;
+            for (var i = 0; i < count; i++)
+            {
+                storageName = $"container-test-{Guid.NewGuid():N}";
+                var config = new AzureObjectConfigDto
+                {
+                    AuthenticationMode = workload ? AzureBlobClientFactory.WorkloadIdentity : null,
+                    AzureConnectionString = workload ? null : "UseDevelopmentStorage=true",
+                    AzureContainerName = "requested-container"
+                };
+                var dto = new CreateObjectStorageRequestDto
+                {
+                    Name = storageName,
+                    Config = new ObjectStorageConfigDto { AzureObjectConfig = config }
+                };
+
+                var result = await business.CreateObjectStorage(uid, organizationId, projectScoped ? pid : null, dto);
+                var stored = await Context.ObjectStorages.AsNoTracking().SingleAsync(x => x.Id == result.Id);
+                var persisted = _encryptionHelper.DeserializeAndDecrypt<ObjectStorageConfigDto>(stored.ConfigEncrypted);
+                Assert.Equal(createdNames[^1], persisted.AzureObjectConfig!.AzureContainerName);
+                Assert.Equal(config.AuthenticationMode, persisted.AzureObjectConfig.AuthenticationMode);
+                if (workload || !projectScoped)
+                    Assert.NotEqual("requested-container", createdNames[^1]);
+                else
+                    Assert.Equal("requested-container", createdNames[^1]);
+            }
+            Assert.Equal(count, createdNames.Distinct().Count());
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(AzureBlobClientFactory.EndpointEnvironmentVariable, oldEndpoint);
+        }
+    }
+
+    [Fact]
+    public async Task CreateObjectStorage_RollsBackAndRethrowsOriginalContainerFailure()
+    {
+        var failure = new Azure.RequestFailedException(403, "test container failure");
+        var fileBusiness = new Mock<IFileBusiness>();
+        fileBusiness
+            .Setup(x => x.CreateContainer(organizationId, It.IsAny<string>(), It.IsAny<string?>(),
+                false, false, It.IsAny<AzureObjectConfigDto?>()))
+            .ThrowsAsync(failure);
+        var business = new ObjectStorageBusiness(Context, _encryptionHelper, fileBusiness.Object);
+        var name = $"rollback-test-{Guid.NewGuid():N}";
+        var dto = new CreateObjectStorageRequestDto
+        {
+            Name = name,
+            Config = new ObjectStorageConfigDto
+            {
+                AzureObjectConfig = new AzureObjectConfigDto
+                {
+                    AzureConnectionString = "UseDevelopmentStorage=true",
+                    AzureContainerName = "requested-container"
+                }
+            }
+        };
+
+        var actual = await Assert.ThrowsAsync<Azure.RequestFailedException>(() =>
+            business.CreateObjectStorage(uid, organizationId, null, dto));
+        Assert.Same(failure, actual);
+        Assert.False(await Context.ObjectStorages.AsNoTracking().AnyAsync(x => x.Name == name));
+    }
+
     #region LastUpdatedBy Tests
 
     [Fact]

@@ -40,6 +40,14 @@ export const isPresignedUrlStorage = (storageType: string): boolean => {
   return storageType === 'azure_object' || storageType === 'aws_s3' || storageType === 'filesystem';
 };
 
+export function downloadErrorMessage(error: unknown): string {
+  if (axios.isAxiosError(error) && error.response?.status === 403)
+    return 'You do not have permission to download this file.';
+  if (axios.isAxiosError(error) && error.response?.status === 404)
+    return 'The file could not be found.';
+  return 'Download failed. Please try again.';
+}
+
 
 /**
  * Get the storage type for a given record
@@ -260,14 +268,8 @@ export const updateFile = async (
 
 
 /**
- * Download a file using the appropriate method based on storage type
- * - For Azure Blob and AWS S3: Uses pre-signed URL (browser native download, no memory constraints)
- * - For other storage types: Uses blob download with progress tracking
- * 
- * This function automatically:
- * 1. Fetches the record to get the objectStorageId
- * 2. Fetches the object storage to get its type
- * 3. Routes to the appropriate download method
+ * Download a file using the appropriate method based on storage type.
+ * Authenticated API downloads are buffered in a browser Blob.
  * 
  * @param organizationId - The ID of the organization
  * @param projectId - The ID of the project
@@ -283,33 +285,14 @@ export const downloadFile = async (
   recordId: number,
   recordName?: string | null,
   onProgress?: (progress: { loaded: number; total: number; percentage: number }) => void,
-  abortController?: AbortController
+  abortController?: AbortController,
 ): Promise<void> => {
   try {
-    // Step 1: Fetch the record to get the objectStorageId
-    const record = await getRecord(
-      organizationId,
-      projectId,
-      recordId,
-      true // hideArchived
-    );
+    const record = await getRecord(organizationId, projectId, recordId, true);
+    if (!record.objectStorageId) throw new Error('Record does not have an associated object storage');
+    const objectStorage = await getProjectObjectStorage(organizationId, projectId, record.objectStorageId, true);
 
-    if (!record.objectStorageId) {
-      throw new Error('Record does not have an associated object storage');
-    }
-
-    // Step 2: Fetch the object storage to get its type
-    const objectStorage = await getProjectObjectStorage(
-      organizationId,
-      projectId,
-      record.objectStorageId,
-      true // hideArchived
-    );
-
-    // Determine if folder or file by Uri trailing slash or extension
-    const isFolder = record.uri?.endsWith('/');
-
-    if (isFolder) {
+    if (record.uri?.endsWith('/')) {
       await downloadAppendedFile(
         organizationId,
         projectId,
@@ -339,28 +322,6 @@ export const downloadFile = async (
       }
     }
   } catch (err: unknown) {
-    // Check if it's a cancellation (user aborted)
-    if (axios.isAxiosError(err) && err.code === 'ERR_CANCELED') {
-      throw err;
-    }
-
-    // For blob downloads, try to extract error message from blob response
-    if (axios.isAxiosError(err)) {
-      const { response } = err;
-      if (response?.data instanceof Blob) {
-        try {
-          const text = await response.data.text();
-          console.error('Download failed:', response.status, text || err.message);
-        } catch {
-          console.error('Download failed:', response.status, err.message);
-        }
-      } else {
-        console.error('Download failed:', response?.status, err.message);
-      }
-    } else {
-      console.error('Download failed:', err);
-    }
-
     throw err;
   }
 };
