@@ -1,0 +1,141 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+  "languageVersion": "2.0",
+  "contentVersion": "1.0.0.0",
+  "metadata": {
+    "_generator": {
+      "name": "bicep",
+      "version": "0.50.24.23643",
+      "templateHash": "13139375077533690989"
+    }
+  },
+  "parameters": {
+    "entraAdditionalHttpsRedirectUri": {
+      "type": "string",
+      "defaultValue": "",
+      "maxLength": 2048,
+      "metadata": {
+        "description": "Optional additional exact HTTPS Auth.js callback URI for a future deployed UI. Leave empty for the localhost-only pilot."
+      }
+    },
+    "entraApiScopeValue": {
+      "type": "string",
+      "defaultValue": "DeepLynx.Access",
+      "metadata": {
+        "description": "Delegated permission value exposed by the API."
+      }
+    },
+    "entraUserRoleValue": {
+      "type": "string",
+      "defaultValue": "DeepLynx.User",
+      "metadata": {
+        "description": "User app-role value required on both the UI ID token and API access token."
+      }
+    }
+  },
+  "variables": {
+    "uiUniqueName": "deeplnx-entra-ui-pilot-v1",
+    "apiUniqueName": "deeplnx-entra-api-pilot-v1",
+    "uiPilotRedirectUri": "http://localhost:3000/api/auth/callback/microsoft-entra-id",
+    "uiRedirectUris": "[if(empty(parameters('entraAdditionalHttpsRedirectUri')), createArray(variables('uiPilotRedirectUri')), createArray(variables('uiPilotRedirectUri'), parameters('entraAdditionalHttpsRedirectUri')))]",
+    "apiScopeId": "[guid(variables('apiUniqueName'), parameters('entraApiScopeValue'))]",
+    "apiUserRoleId": "[guid(variables('apiUniqueName'), parameters('entraUserRoleValue'))]",
+    "uiUserRoleId": "[guid(variables('uiUniqueName'), parameters('entraUserRoleValue'))]",
+    "apiIdentifierUri": "[format('api://{0}/deeplnx-api-pilot-v1', tenant().tenantId)]"
+  },
+  "imports": {
+    "microsoftGraphV1": {
+      "provider": "MicrosoftGraph",
+      "version": "1.0.0"
+    }
+  },
+  "resources": {
+    "apiRegistration": {
+      "import": "microsoftGraphV1",
+      "type": "Microsoft.Graph/applications@v1.0",
+      "properties": {
+        "uniqueName": "[variables('apiUniqueName')]",
+        "displayName": "DeepLynx API (pilot)",
+        "description": "Single-tenant DeepLynx API registration for the assigned-user pilot.",
+        "signInAudience": "AzureADMyOrg",
+        "identifierUris": [
+          "[variables('apiIdentifierUri')]"
+        ],
+        "api": {
+          "requestedAccessTokenVersion": 2,
+          "oauth2PermissionScopes": [
+            {
+              "id": "[variables('apiScopeId')]",
+              "isEnabled": true,
+              "type": "Admin",
+              "value": "[parameters('entraApiScopeValue')]",
+              "adminConsentDisplayName": "Access DeepLynx",
+              "adminConsentDescription": "Allow the DeepLynx UI to call the DeepLynx API as the signed-in user.",
+              "userConsentDisplayName": "Access DeepLynx",
+              "userConsentDescription": "Allow the DeepLynx UI to call the DeepLynx API as you."
+            }
+          ]
+        },
+        "appRoles": [
+          {
+            "id": "[variables('apiUserRoleId')]",
+            "allowedMemberTypes": [
+              "User"
+            ],
+            "displayName": "DeepLynx User",
+            "description": "Assigned users authorized to call the DeepLynx API.",
+            "isEnabled": true,
+            "value": "[parameters('entraUserRoleValue')]"
+          }
+        ]
+      }
+    },
+    "uiRegistration": {
+      "import": "microsoftGraphV1",
+      "type": "Microsoft.Graph/applications@v1.0",
+      "properties": {
+        "uniqueName": "[variables('uiUniqueName')]",
+        "displayName": "DeepLynx UI (pilot)",
+        "description": "Single-tenant confidential web application registration for the assigned-user pilot.",
+        "signInAudience": "AzureADMyOrg",
+        "web": {
+          "redirectUris": "[variables('uiRedirectUris')]",
+          "implicitGrantSettings": {
+            "enableAccessTokenIssuance": false,
+            "enableIdTokenIssuance": false
+          }
+        },
+        "appRoles": [
+          {
+            "id": "[variables('uiUserRoleId')]",
+            "allowedMemberTypes": [
+              "User"
+            ],
+            "displayName": "DeepLynx User",
+            "description": "Assigned users authorized to sign in to the DeepLynx UI.",
+            "isEnabled": true,
+            "value": "[parameters('entraUserRoleValue')]"
+          }
+        ]
+      }
+    }
+  },
+  "outputs": {
+    "entraApiScopeUri": {
+      "type": "string",
+      "value": "[format('{0}/{1}', variables('apiIdentifierUri'), parameters('entraApiScopeValue'))]"
+    },
+    "entraApiScopeValue": {
+      "type": "string",
+      "value": "[parameters('entraApiScopeValue')]"
+    },
+    "entraRequiredRole": {
+      "type": "string",
+      "value": "[parameters('entraUserRoleValue')]"
+    },
+    "entraUiRedirectUris": {
+      "type": "array",
+      "value": "[variables('uiRedirectUris')]"
+    }
+  }
+}

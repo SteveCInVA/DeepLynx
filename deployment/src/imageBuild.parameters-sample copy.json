@@ -1,0 +1,15 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentParameters.json#",
+  "contentVersion": "1.0.0.0",
+  "parameters": {
+    "registryName": { "value": "<registry-name-from-phase-1-output>" },
+    "sourceRepositoryUrl": { "value": "https://github.com/SteveCInVA/DeepLynx.git" },
+    "sourceGitRef": { "value": "main" },
+    "imageTag": { "value": "<immutable-source-revision-tag>" },
+    "uiPublicApiUrl": { "value": "http://localhost:5000/api" },
+    "uiPublicApiVersion": { "value": "v2" },
+    "uiBackendBaseUrl": { "value": "http://deeplynx-backend-service/api" },
+    "uiVisualizeUrl": { "value": "<approved-visualization-url>" },
+    "docsHostedLink": { "value": "<approved-documentation-url>" }
+  }
+}

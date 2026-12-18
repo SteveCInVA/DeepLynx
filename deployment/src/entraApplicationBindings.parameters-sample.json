@@ -1,0 +1,12 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentParameters.json#",
+  "contentVersion": "1.0.0.0",
+  "parameters": {
+    "entraPilotUserObjectIds": { "value": ["<approved-native-member-user-object-id>"] },
+    "grantApiAdminConsent": { "value": false },
+    "entraApiClientId": { "value": "<deeplynx-api-application-client-id>" },
+    "entraUiClientId": { "value": "<deeplynx-ui-application-client-id>" },
+    "apiServicePrincipalId": { "value": "<deeplynx-api-service-principal-object-id>" },
+    "uiServicePrincipalId": { "value": "<deeplynx-ui-service-principal-object-id>" }
+  }
+}
